@@ -1,0 +1,420 @@
+local api = require("api")
+local config = require("direct_messages/lib/core/config")
+local storeLib = require("direct_messages/lib/core/store")
+local controller = require("direct_messages/lib/core/controller")
+local uiLib = require("direct_messages/lib/ui/ui")
+local W = require("direct_messages/lib/ui/widgets")
+
+local addon = {
+    name = "direct messages",
+    author = "Plushie",
+    desc = "dm tabs for whispers",
+    version = "0.3.0",
+}
+
+local CHAT_WHISPER_IN = -3
+local CHAT_WHISPER_OUT = -4
+local FRIEND_COL_NAME = 1
+local FRIEND_COL_ONLINE = 6
+local SETTINGS_SAVE_DELAY_MS = 1000
+local HISTORY_SAVE_DELAY_MS = 5000
+
+local settings, savedHistoryAll, dmStore, dmUI, eventsWindow = nil, nil, nil, nil, nil
+local historyLoaded, inCombat, confirmingClearAll = false, false, false
+local settingsDirty, historyDirty = false, false
+local settingsSaveTimerMs, historySaveTimerMs = 0, 0
+local onlineFriends, searchQuery = {}, ""
+
+local function flushSettings()
+    if settings == nil then return end
+    settingsDirty = false
+    settingsSaveTimerMs = 0
+    config.saveSettings(settings)
+end
+
+local function flushHistory()
+    if settings == nil or not settings.saveHistory or dmStore == nil then
+        historyDirty = false; historySaveTimerMs = 0
+        return
+    end
+    local charName = config.getPlayerName()
+    if charName == nil then return end
+    if type(savedHistoryAll) ~= "table" then savedHistoryAll = config.readHistory() end
+    savedHistoryAll[charName] = dmStore:serialize()
+    config.writeHistory(savedHistoryAll)
+    historyDirty = false
+    historySaveTimerMs = 0
+end
+
+local function saveSettings(immediate)
+    if settings == nil then return end
+    if immediate then flushSettings(); return end
+    settingsDirty = true
+    settingsSaveTimerMs = SETTINGS_SAVE_DELAY_MS
+end
+
+local function saveHistory(immediate)
+    if settings == nil or not settings.saveHistory or dmStore == nil then return end
+    if immediate then flushHistory(); return end
+    historyDirty = true
+    if historySaveTimerMs <= 0 then historySaveTimerMs = HISTORY_SAVE_DELAY_MS end
+end
+
+local function tickPendingSaves(dt)
+    local step = tonumber(dt) or 16
+    if step < 0 then step = 0 elseif step > 250 then step = 250 end
+    if settingsDirty then
+        settingsSaveTimerMs = settingsSaveTimerMs - step
+        if settingsSaveTimerMs <= 0 then flushSettings() end
+    end
+    if historyDirty then
+        historySaveTimerMs = historySaveTimerMs - step
+        if historySaveTimerMs <= 0 then flushHistory() end
+    end
+end
+
+local function learnEmotes(text, silent)
+    if not config.recordKnownEmotes(settings, text) then return false end
+    if not silent then saveSettings() end
+    if dmUI ~= nil then dmUI:updateKnownEmotes(settings.knownEmotes) end
+    return true
+end
+
+local function learnImage(imgVal, silent)
+    if not config.recordKnownImage(settings, imgVal) then return false end
+    if not silent then saveSettings() end
+    if dmUI ~= nil then dmUI:updateKnownImages(settings.knownImages) end
+    return true
+end
+
+local function forgetImage(imgVal)
+    if not config.removeKnownImage(settings, imgVal) then return false end
+    saveSettings()
+    if dmUI ~= nil then dmUI:updateKnownImages(settings.knownImages) end
+    return true
+end
+
+local function ensureStore()
+    local charName = config.getPlayerName()
+    if dmStore == nil then
+        local savedForChar = nil
+        if settings.saveHistory and charName ~= nil then
+            savedHistoryAll = config.readHistory()
+            savedForChar = savedHistoryAll[charName]
+            historyLoaded = true
+        end
+        dmStore = storeLib.new(savedForChar, { maxMessages = settings.maxMessages, maxTabs = settings.maxTabs })
+        return dmStore
+    end
+    if settings.saveHistory and not historyLoaded and charName ~= nil then
+        savedHistoryAll = config.readHistory()
+        historyLoaded = true
+        local savedForChar = savedHistoryAll[charName]
+        if type(savedForChar) == "table" and #(dmStore:getOrderedTabs()) == 0 then
+            dmStore = storeLib.new(savedForChar, { maxMessages = settings.maxMessages, maxTabs = settings.maxTabs })
+            if config.harvestHistoryEmotes(settings, dmStore) then saveSettings() end
+        end
+    end
+    return dmStore
+end
+
+local function resetConfirmations()
+    if confirmingClearAll then
+        confirmingClearAll = false
+        if dmUI ~= nil then dmUI:setClearAllConfirming(false) end
+    end
+end
+
+local function syncDebugChatEvent()
+    if eventsWindow == nil then return end
+    if settings ~= nil and settings.debugMode == true then
+        pcall(function() eventsWindow:RegisterEvent("CHAT_MESSAGE") end)
+    else
+        pcall(function() eventsWindow:UnregisterEvent("CHAT_MESSAGE") end)
+    end
+end
+
+local function applySettings()
+    if dmUI ~= nil and settings ~= nil then dmUI:applySettings(settings) end
+    syncDebugChatEvent()
+end
+
+local function refreshUI()
+    if dmUI == nil then return end
+    local s = ensureStore()
+    local activeTab = s:getActiveTab()
+    local displayLines = {}
+    if activeTab ~= nil then
+        local hasAnyAvatar = (type(activeTab.avatar) == "string" and activeTab.avatar ~= "")
+            or (type(settings.selfAvatar) == "string" and settings.selfAvatar ~= "")
+        local bodyW = uiLib.getBodyWidth(settings.winWidth, settings.sidebarWidth, settings.fontSize, hasAnyAvatar)
+        displayLines = storeLib.buildDisplayLines(
+            activeTab, settings.showTimestamps,
+            uiLib.getCharsPerLine(settings.winWidth, settings.sidebarWidth, settings.fontSize, hasAnyAvatar),
+            settings.groupMinutes,
+            dmUI:getTextMeasureFn(),
+            math.max(60, bodyW - 6)
+        )
+    end
+    dmUI:draw({
+        tabs = controller.buildSidebarEntries(s:getOrderedTabs(), activeTab, searchQuery, onlineFriends),
+        activeTab = activeTab, displayLines = displayLines,
+        totalUnread = s:getTotalUnread(), settings = settings,
+    })
+end
+
+local uiHandlers = controller.createUIHandlers({
+    getSettings = function() return settings end,
+    getUI = function() return dmUI end,
+    isInCombat = function() return inCombat end,
+    isConfirmingClearAll = function() return confirmingClearAll end,
+    setConfirmingClearAll = function(v) confirmingClearAll = v end,
+    setSearchQuery = function(q) searchQuery = q end,
+    ensureStore = ensureStore,
+    saveSettings = saveSettings,
+    saveHistory = saveHistory,
+    learnEmotes = learnEmotes,
+    learnImage = learnImage,
+    forgetImage = forgetImage,
+    resetConfirmations = resetConfirmations,
+    applySettings = applySettings,
+    refreshUI = refreshUI,
+})
+
+local function OnFriendListInfo(totalCount, startIndex, memberInfos)
+    if type(memberInfos) ~= "table" then return end
+    local seen = {}
+    for _, info in ipairs(memberInfos) do
+        if type(info) == "table" and type(info[FRIEND_COL_NAME]) == "string" and info[FRIEND_COL_NAME] ~= "" then
+            local key = storeLib.normalizeKey(info[FRIEND_COL_NAME])
+            onlineFriends[key] = (info[FRIEND_COL_ONLINE] == true); seen[key] = true
+        end
+    end
+    if tonumber(startIndex) == 0 and tonumber(totalCount) == #memberInfos then
+        for key in pairs(onlineFriends) do if not seen[key] then onlineFriends[key] = false end end
+    end
+    refreshUI()
+end
+
+local function OnAcquaintanceLogin(name)
+    if type(name) == "string" and name ~= "" then onlineFriends[storeLib.normalizeKey(name)] = true; refreshUI() end
+end
+
+local function OnCombatStateChanged(arg1, arg2)
+    local nextState = nil
+    if type(arg1) == "boolean" then
+        nextState = arg1
+    elseif type(arg2) == "boolean" then
+        local myId = config.getPlayerUnitId()
+        if arg1 == "player" or (myId ~= nil and arg1 == myId) then nextState = arg2 end
+    end
+    if nextState == nil or nextState == inCombat then return end
+    inCombat = nextState
+    if dmUI ~= nil and settings ~= nil then dmUI:setCombatState(inCombat, settings.combatMode) end
+end
+
+local function cleanPeerName(raw)
+    if type(raw) ~= "string" then return "" end
+    local s = raw:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local linked = s:match("|k([^;]+);")
+    if linked ~= nil then s = linked end
+    return storeLib.trim(s)
+end
+
+local function lookupUnitName(unit)
+    if unit == nil or not (api.Unit and api.Unit.GetUnitNameById) then return "" end
+    local ok, name = pcall(api.Unit.GetUnitNameById, api.Unit, unit)
+    return (ok and type(name) == "string") and cleanPeerName(name) or ""
+end
+
+local function resolveWhisper(channelId, unit, playerName, speakerName, specifyName)
+    local selfKey = playerName and storeLib.normalizeKey(playerName) or ""
+    local speaker = cleanPeerName(speakerName)
+    local specify = cleanPeerName(specifyName)
+    local function isSelf(name) return selfKey ~= "" and storeLib.normalizeKey(name) == selfKey end
+
+    if channelId == CHAT_WHISPER_IN then
+        if speaker ~= "" and isSelf(speaker) and specify ~= "" and not isSelf(specify) then
+            return "out", specify
+        end
+        if speaker ~= "" and not isSelf(speaker) then return "in", speaker end
+        if specify ~= "" and not isSelf(specify) then return "in", specify end
+        local uName = lookupUnitName(unit)
+        if uName ~= "" and not isSelf(uName) then return "in", uName end
+    elseif channelId == CHAT_WHISPER_OUT then
+        if specify ~= "" and not isSelf(specify) then return "out", specify end
+        if speaker ~= "" and not isSelf(speaker) then return "out", speaker end
+        local uName = lookupUnitName(unit)
+        if uName ~= "" and not isSelf(uName) then return "out", uName end
+    end
+    return nil, ""
+end
+
+local function notifyIncomingWhisper(tab, cleaned, isOpen, isViewingThisTab)
+    local suppressed = inCombat and settings.combatMode == "hide"
+    if tab.muted or suppressed then refreshUI(); return end
+
+    if settings.openOnWhisper and dmUI ~= nil and not isOpen then dmUI:show() else refreshUI() end
+    if settings.notifyOnWhisper and dmUI ~= nil then
+        local when = settings.notifyWhen or "closed"
+        local shouldNotify = (when == "always")
+            or (when == "background" and not isViewingThisTab)
+            or (when == "closed" and not isOpen and not settings.openOnWhisper)
+        if shouldNotify then
+            local preview = (settings.notifyShowPreview ~= false) and storeLib.notifyPreview(cleaned) or "New whisper"
+            dmUI:showNotification(tab.key, tab.name, preview, { color = tab.color, avatar = tab.avatar })
+        end
+    end
+    if settings.soundOnWhisper and dmUI ~= nil and not isViewingThisTab then
+        dmUI:playNotifySound(settings.soundKey)
+    end
+end
+
+local function isDebugEnabled()
+    return settings ~= nil and settings.debugMode == true
+end
+
+local function formatArgs(...)
+    local n = select("#", ...)
+    local parts = {}
+    for i = 1, n do
+        parts[i] = tostring(i) .. "=" .. tostring(select(i, ...))
+    end
+    return table.concat(parts, " ")
+end
+
+local function OnChatMessage(channel, unit, isHostile, speakerName, message, speakerInChatBound, specifyName, ...)
+    if isDebugEnabled() then
+        api.Log:Info(
+            "[DM raw] ch=" .. tostring(channel)
+                .. " unit=" .. tostring(unit)
+                .. " spk=" .. tostring(speakerName)
+                .. " spec=" .. tostring(specifyName)
+                .. " msg=" .. tostring(message)
+        )
+    end
+    if type(message) ~= "string" or message == "" then return end
+    local channelId, playerName = tonumber(channel) or channel, config.getPlayerName()
+
+    if string.find(message, "|g", 1, true) ~= nil then
+        learnEmotes(message)
+        if dmUI ~= nil and dmUI:isCapturingAvatar() and (playerName == nil or speakerName == playerName) then
+            local emotes = storeLib.extractEmotes(message)
+            if #emotes > 0 then dmUI:receiveCapturedEmote(emotes[1]) end
+        end
+    end
+    if playerName ~= nil and cleanPeerName(speakerName):lower() == playerName:lower() and storeLib.trim(message):lower() == "dmdebug" then
+        if settings ~= nil then
+            settings.debugMode = not settings.debugMode
+            saveSettings()
+            applySettings()
+        end
+        api.Log:Info("[Direct Messages] Debug mode " .. (isDebugEnabled() and "enabled" or "disabled") .. " (player=" .. tostring(playerName) .. ").")
+        return
+    end
+
+    local direction, peerName = resolveWhisper(channelId, unit, playerName, speakerName, specifyName)
+    if isDebugEnabled() and (direction ~= nil or (type(channelId) == "number" and channelId < 0)) then
+        api.Log:Info("[DM resolved] dir=" .. tostring(direction) .. " peer=" .. tostring(peerName))
+    end
+    if direction == nil or peerName == "" then return end
+
+    local s = ensureStore()
+    local peerKey = storeLib.normalizeKey(peerName)
+    if direction == "out" and not settings.captureOutgoing then
+        if settings.markReadOnReply and s:markTabRead(peerKey) then
+            if dmUI ~= nil then dmUI:dismissNotificationForPeer(peerKey) end
+            saveHistory(); refreshUI()
+        end
+        return
+    end
+
+    local cleaned = storeLib.cleanMessage(message, config.lookupItemInfo)
+    if cleaned == "" then return end
+
+    local isOpen = dmUI ~= nil and dmUI:isVisible()
+    local activeTab = s:getActiveTab()
+    local isViewingThisTab = isOpen and activeTab ~= nil and activeTab.key == peerKey
+    local timeStr, dateStr = config.getDateTimeStrings()
+    local tab = s:addMessage(peerName, cleaned, { direction = direction, time = timeStr, date = dateStr, isViewing = isViewingThisTab })
+    if tab == nil then return end
+
+    if direction == "out" and settings.markReadOnReply then
+        s:markTabRead(tab.key)
+        if dmUI ~= nil then dmUI:dismissNotificationForPeer(tab.key) end
+    end
+    saveHistory()
+
+    if direction == "in" then notifyIncomingWhisper(tab, cleaned, isOpen, isViewingThisTab) else refreshUI() end
+end
+
+local function OnUpdate(dt)
+    if dmUI ~= nil then dmUI:onUpdate(dt) end
+    tickPendingSaves(dt)
+end
+
+local function createEventsWindow()
+    local w = api.Interface:CreateEmptyWindow("directMessagesEvents", "UIParent")
+    w:AddAnchor("TOPLEFT", "UIParent", 0, 0); w:SetExtent(1, 1)
+    if w.SetCloseOnEscape then w:SetCloseOnEscape(false) end
+    w:Show(true)
+    w:SetHandler("OnEvent", function(_, event, ...)
+        if event == "FRIENDLIST_INFO" then pcall(OnFriendListInfo, ...)
+        elseif event == "ACQUAINTANCE_LOGIN" then pcall(OnAcquaintanceLogin, ...)
+        elseif event == "UNIT_COMBAT_STATE_CHANGED" then pcall(OnCombatStateChanged, ...)
+        elseif event == "CHAT_MESSAGE" and isDebugEnabled() then
+            api.Log:Info("[DM evt] " .. formatArgs(...))
+        end
+    end)
+    w:RegisterEvent("FRIENDLIST_INFO")
+    w:RegisterEvent("ACQUAINTANCE_LOGIN")
+    w:RegisterEvent("UNIT_COMBAT_STATE_CHANGED")
+    return w
+end
+
+local function OnLoad()
+    if dmUI ~= nil then dmUI:free(); dmUI = nil end
+    if eventsWindow ~= nil then api.Interface:Free(eventsWindow); eventsWindow = nil end
+
+    config.resetPlayerCache()
+    savedHistoryAll, dmStore, historyLoaded = nil, nil, false
+    onlineFriends, inCombat, confirmingClearAll, searchQuery = {}, false, false, ""
+    settingsDirty, historyDirty, settingsSaveTimerMs, historySaveTimerMs = false, false, 0, 0
+
+    settings = config.loadSettings()
+    W.setAvatarMeta(config.getAvatarMeta())
+    dmUI = uiLib.create(uiHandlers, settings)
+    ensureStore()
+    if config.harvestHistoryEmotes(settings, dmStore) then saveSettings() end
+    dmUI:updateKnownEmotes(settings.knownEmotes)
+    dmUI:updateKnownImages(settings.knownImages)
+    applySettings()
+    refreshUI()
+
+    eventsWindow = createEventsWindow()
+    syncDebugChatEvent()
+    api.On("CHAT_MESSAGE", OnChatMessage)
+    api.On("UPDATE", OnUpdate)
+end
+
+local function OnUnload()
+    api.On("CHAT_MESSAGE", function() return end)
+    api.On("UPDATE", function() return end)
+    if eventsWindow ~= nil then api.Interface:Free(eventsWindow); eventsWindow = nil end
+    if dmUI ~= nil then
+        local pos = dmUI:getWindowPosition()
+        if pos ~= nil and settings ~= nil then settings.windowPos = pos end
+        dmUI:free(); dmUI = nil
+    end
+    flushHistory()
+    flushSettings()
+    config.resetPlayerCache()
+    dmStore, historyLoaded, savedHistoryAll = nil, false, nil
+    onlineFriends, inCombat, confirmingClearAll = {}, false, false
+end
+
+addon.OnLoad = OnLoad
+addon.OnUnload = OnUnload
+addon.OnSettingToggle = function() if dmUI ~= nil then dmUI:toggle() end end
+
+return addon
