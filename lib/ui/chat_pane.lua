@@ -8,7 +8,7 @@ local W = require("direct_messages/lib/ui/widgets")
 local chatPane = {}
 
 local HEADER_H = 22
-local FOOTER_H = 24
+local FOOTER_H = 26
 local MSG_ROW_H = 16
 local EMOTE_ROW_H = 24
 local DIVIDER_ROW_H = 16
@@ -157,8 +157,8 @@ local function buildFooter(self, pane)
     self.emptyLabel = W.createTextbox(pane, "dmChatEmpty", "No whispers yet.\n\nWhen someone whispers you, a new DM tab appears on the left.", MSG_INSET + 2, HEADER_H + 14, self.width - 30, 90, 11, W.TEXT_MUTED_DARK, ALIGN.LEFT)
     self.footerBg   = W.createRect(pane, 1, -1, self.width - 2, FOOTER_H - 1, { 0.078, 0.081, 0.096, 0.98 }, "background", "BOTTOMLEFT")
     self.footerLine = W.createRect(pane, 1, -FOOTER_H, self.width - 2, 1, W.BORDER_SUBTLE, "background", "BOTTOMLEFT")
-    self.replyHintLabel = W.createLabel(pane, "dmReplyHint", "Waiting for whispers...", MSG_INSET, self.bodyH - FOOTER_H + 5, self.width - 68, 15, 10, W.TEXT_MUTED_DARK, ALIGN.LEFT)
-    self.latestBtn = W.createButton(pane, "dmScrollLatestBtn", "Latest*", self.width - 56, self.bodyH - FOOTER_H + 4, 50, 16, W.TONE_BLUE, function()
+    self.replyHintLabel = W.createLabel(pane, "dmReplyHint", "Waiting for whispers...", MSG_INSET, self.bodyH - FOOTER_H + 6, self.width - 68, 15, 10, W.TEXT_MUTED_DARK, ALIGN.LEFT)
+    self.latestBtn = W.createButton(pane, "dmScrollLatestBtn", "Latest*", self.width - 56, self.bodyH - FOOTER_H + 5, 50, 16, W.TONE_BLUE, function()
         self:scrollToBottom()
     end, 10, W.TONE_HOVER)
     self.latestBtn:Show(false)
@@ -298,9 +298,9 @@ function Methods:layout(win, chatX, chatW, bodyH)
     W.reanchor(self.closeBtn, self.pane, chatW - 21, 2)
     self.footerBg:SetExtent(chatW - 2, FOOTER_H - 1)
     self.footerLine:SetExtent(chatW - 2, 1)
-    W.reanchor(self.replyHintLabel, self.pane, MSG_INSET, bodyH - FOOTER_H + 5)
+    W.reanchor(self.replyHintLabel, self.pane, MSG_INSET, bodyH - FOOTER_H + 6)
     self.replyHintLabel:SetExtent(math.max(60, chatW - 68), 15)
-    W.reanchor(self.latestBtn, self.pane, chatW - 56, bodyH - FOOTER_H + 4)
+    W.reanchor(self.latestBtn, self.pane, chatW - 56, bodyH - FOOTER_H + 5)
     self.scrollbar:layout(self.pane, chatW - SB_HIT_W - 2, HEADER_H + 3, self.viewportH)
 
     local mRowW = math.max(120, chatW - MSG_INSET - SB_HIT_W - 2)

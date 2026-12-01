@@ -2,6 +2,9 @@
 
 ## [0.3.1] - 2026-12-1
 
+## Fixes
+- made the /w line match up with the other line (genuinely gamebreaking issue update now frfr)
+
 ### Performance
 - lazy-loaded most menus
 - lots of caching
