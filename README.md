@@ -2,6 +2,8 @@
 
 An addon which adds discord-style DMs for whispers.
 
+<img width="610" height="401" alt="image" src="https://github.com/user-attachments/assets/e69efd2b-a8f4-4e55-a68e-115ab4f97763" />
+
 Credit to Dehling's BetterBars for the color selector and Michael for the escape menu integration.
 
 ### Custom Avatars
