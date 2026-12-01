@@ -13,9 +13,12 @@ local COMBAT_MODES = { off = "fade", fade = "hide", hide = "off" }
 
 function controller.buildSidebarEntries(ordered, activeTab, searchQuery, onlineFriends)
     local unreadEntries, pinnedEntries, readEntries = {}, {}, {}
+    local normQuery = (type(searchQuery) == "string" and searchQuery ~= "") and storeLib.trim(searchQuery):lower() or ""
+    local hasQuery = (normQuery ~= "")
+    local activeKey = activeTab ~= nil and activeTab.key or nil
     for _, tab in ipairs(ordered) do
-        if storeLib.matchesQuery(tab, searchQuery) then
-            local isSelected = (activeTab ~= nil and tab.key == activeTab.key)
+        if (not hasQuery) or storeLib.matchesQuery(tab, nil, normQuery) then
+            local isSelected = (activeKey ~= nil and tab.key == activeKey)
             local unread, isMuted, isPinned = tab.unread or 0, tab.muted == true, tab.pinned == true
             local entry = {
                 key = tab.key, name = tab.name, unread = unread, pinned = isPinned, muted = isMuted,

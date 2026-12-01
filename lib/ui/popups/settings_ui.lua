@@ -154,6 +154,10 @@ function Methods:syncTabTones()
     end
 end
 
+function Methods:getColorPicker()
+    return self.handlers.getColorPicker and self.handlers.getColorPicker() or nil
+end
+
 function Methods:selectTab(tabName)
     W.clearTooltip(self.window)
     self.activeTab = tabName
@@ -161,7 +165,7 @@ function Methods:selectTab(tabName)
     self.notifyPane:Show(tabName == "notify")
     self.stylePane:Show(tabName == "style")
     self:syncTabTones()
-    if tabName ~= "style" and self.colorPicker ~= nil then self.colorPicker:hide() end
+    if tabName ~= "style" and self.handlers.onHideColorPicker then self.handlers.onHideColorPicker() end
 end
 
 function Methods:anchorToDM() W.anchorBeside(self.window, self.anchorWindow, T.SET_W, 6) end
@@ -172,13 +176,13 @@ function Methods:show()
     if self.window == nil then return end
     self:anchorToDM()
     self.window:Show(true)
-    pcall(function() self.window:Raise(2) end)
+    if self.window.Raise then self.window:Raise(2) end
 end
 
 function Methods:hide()
     W.clearTooltip(self.window)
     self.slidingKey = nil
-    if self.colorPicker ~= nil then self.colorPicker:hide() end
+    if self.handlers.onHideColorPicker then self.handlers.onHideColorPicker() end
     if self.window ~= nil then self.window:Show(false) end
     if self.handlers.onSettingsClosed then self.handlers.onSettingsClosed() end
 end
@@ -190,8 +194,11 @@ function Methods:setClearAllConfirming(confirming)
     W.setBtnStyle(self.clearAllButton, confirming and T.TONE_DANGER or T.TONE_OFF, W.TONE_CLOSE_HOV, W.TEXT_WHITE, true)
 end
 
-function Methods:applyTheme(settings)
-    local p, alpha, borderAlpha = themes.computePopupPalette(settings)
+function Methods:applyTheme(settings, prePalette, preAlpha, preBorderAlpha)
+    local p, alpha, borderAlpha = prePalette, preAlpha, preBorderAlpha
+    if p == nil then
+        p, alpha, borderAlpha = themes.computePopupPalette(settings)
+    end
     self.palette = p
 
     W.setEdgeBorderColor(self.winEdges, W.BORDER_DARK, borderAlpha)
@@ -225,12 +232,11 @@ function Methods:applyTheme(settings)
         local act = (key == activeTheme)
         W.setBtnStyle(btn, act and p.activeBtn or p.btn, p.btnHover, act and p.activeBtnText or p.btnText, act and p.activeShadow or p.btnShadow, p.btnBorder)
     end
-    if self.colorPicker ~= nil then self.colorPicker:applyTheme(p) end
 end
 
-function Methods:update(settings)
+function Methods:update(settings, prePalette, preAlpha, preBorderAlpha)
     if type(settings) ~= "table" then return end
-    self:applyTheme(settings)
+    self:applyTheme(settings, prePalette, preAlpha, preBorderAlpha)
     updateTogglesAndModes(self, settings)
     updateSliders(self, settings)
     updateColorSwatches(self, settings)
@@ -240,13 +246,11 @@ function Methods:onUpdate()
     if self.slidingKey ~= nil then
         if not self:isVisible() then self.slidingKey = nil else self:applySliderFromMouse(self.slidingKey) end
     end
-    if self.colorPicker ~= nil then self.colorPicker:onUpdate() end
 end
 
 function Methods:free()
     W.clearTooltip(self.window)
     self.slidingKey = nil
-    if self.colorPicker ~= nil then self.colorPicker:free(); self.colorPicker = nil end
     if self.window ~= nil then api.Interface:Free(self.window); self.window = nil end
 end
 

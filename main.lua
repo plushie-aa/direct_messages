@@ -5,6 +5,8 @@ local controller = require("direct_messages/lib/core/controller")
 local uiLib = require("direct_messages/lib/ui/ui")
 local W = require("direct_messages/lib/ui/widgets")
 
+local strFind = string.find
+
 local addon = {
     name = "direct messages",
     author = "Plushie",
@@ -24,6 +26,7 @@ local historyLoaded, inCombat, confirmingClearAll = false, false, false
 local settingsDirty, historyDirty = false, false
 local settingsSaveTimerMs, historySaveTimerMs = 0, 0
 local onlineFriends, searchQuery = {}, ""
+local cachedDisplayTab, cachedDisplayVersion, cachedDisplayKey, cachedDisplayLines = nil, nil, nil, nil
 
 local function flushSettings()
     if settings == nil then return end
@@ -61,6 +64,7 @@ local function saveHistory(immediate)
 end
 
 local function tickPendingSaves(dt)
+    if not settingsDirty and not historyDirty then return end
     local step = tonumber(dt) or 16
     if step < 0 then step = 0 elseif step > 250 then step = 250 end
     if settingsDirty then
@@ -128,9 +132,9 @@ end
 local function syncDebugChatEvent()
     if eventsWindow == nil then return end
     if settings ~= nil and settings.debugMode == true then
-        pcall(function() eventsWindow:RegisterEvent("CHAT_MESSAGE") end)
+        if eventsWindow.RegisterEvent then eventsWindow:RegisterEvent("CHAT_MESSAGE") end
     else
-        pcall(function() eventsWindow:UnregisterEvent("CHAT_MESSAGE") end)
+        if eventsWindow.UnregisterEvent then eventsWindow:UnregisterEvent("CHAT_MESSAGE") end
     end
 end
 
@@ -142,24 +146,43 @@ end
 local function refreshUI()
     if dmUI == nil then return end
     local s = ensureStore()
+    local totalUnread = s:getTotalUnread()
+    if not dmUI:isVisible() then
+        dmUI:updateUnreadBadge(totalUnread)
+        return
+    end
     local activeTab = s:getActiveTab()
     local displayLines = {}
     if activeTab ~= nil then
         local hasAnyAvatar = (type(activeTab.avatar) == "string" and activeTab.avatar ~= "")
             or (type(settings.selfAvatar) == "string" and settings.selfAvatar ~= "")
         local bodyW = uiLib.getBodyWidth(settings.winWidth, settings.sidebarWidth, settings.fontSize, hasAnyAvatar)
-        displayLines = storeLib.buildDisplayLines(
-            activeTab, settings.showTimestamps,
-            uiLib.getCharsPerLine(settings.winWidth, settings.sidebarWidth, settings.fontSize, hasAnyAvatar),
-            settings.groupMinutes,
-            dmUI:getTextMeasureFn(),
-            math.max(60, bodyW - 6)
-        )
+        local maxPx = math.max(60, bodyW - 6)
+        local charsPerLine = uiLib.getCharsPerLine(settings.winWidth, settings.sidebarWidth, settings.fontSize, hasAnyAvatar)
+        local measureFn = dmUI:getTextMeasureFn()
+        local cacheKey = (settings.showTimestamps and "1" or "0")
+            .. "|" .. tostring(settings.groupMinutes or 5)
+            .. "|" .. tostring(settings.fontSize or 11)
+            .. "|" .. tostring(maxPx)
+            .. "|" .. tostring(charsPerLine)
+            .. "|" .. (measureFn ~= nil and "1" or "0")
+        if cachedDisplayTab == activeTab and cachedDisplayVersion == activeTab.version and cachedDisplayKey == cacheKey then
+            displayLines = cachedDisplayLines
+        else
+            displayLines = storeLib.buildDisplayLines(
+                activeTab, settings.showTimestamps, charsPerLine,
+                settings.groupMinutes, measureFn, maxPx, settings.fontSize
+            )
+            cachedDisplayTab, cachedDisplayVersion, cachedDisplayKey, cachedDisplayLines =
+                activeTab, activeTab.version, cacheKey, displayLines
+        end
+    else
+        cachedDisplayTab, cachedDisplayVersion, cachedDisplayKey, cachedDisplayLines = nil, nil, nil, nil
     end
     dmUI:draw({
         tabs = controller.buildSidebarEntries(s:getOrderedTabs(), activeTab, searchQuery, onlineFriends),
         activeTab = activeTab, displayLines = displayLines,
-        totalUnread = s:getTotalUnread(), settings = settings,
+        totalUnread = totalUnread, settings = settings,
     })
 end
 
@@ -183,21 +206,37 @@ local uiHandlers = controller.createUIHandlers({
 
 local function OnFriendListInfo(totalCount, startIndex, memberInfos)
     if type(memberInfos) ~= "table" then return end
-    local seen = {}
+    local seen, changed = {}, false
     for _, info in ipairs(memberInfos) do
         if type(info) == "table" and type(info[FRIEND_COL_NAME]) == "string" and info[FRIEND_COL_NAME] ~= "" then
             local key = storeLib.normalizeKey(info[FRIEND_COL_NAME])
-            onlineFriends[key] = (info[FRIEND_COL_ONLINE] == true); seen[key] = true
+            local nextOnline = (info[FRIEND_COL_ONLINE] == true)
+            if onlineFriends[key] ~= nextOnline then
+                onlineFriends[key] = nextOnline
+                changed = true
+            end
+            seen[key] = true
         end
     end
     if tonumber(startIndex) == 0 and tonumber(totalCount) == #memberInfos then
-        for key in pairs(onlineFriends) do if not seen[key] then onlineFriends[key] = false end end
+        for key, wasOnline in pairs(onlineFriends) do
+            if not seen[key] and wasOnline then
+                onlineFriends[key] = false
+                changed = true
+            end
+        end
     end
-    refreshUI()
+    if changed and dmUI ~= nil and dmUI:isVisible() then refreshUI() end
 end
 
 local function OnAcquaintanceLogin(name)
-    if type(name) == "string" and name ~= "" then onlineFriends[storeLib.normalizeKey(name)] = true; refreshUI() end
+    if type(name) ~= "string" or name == "" then return end
+    local key = storeLib.normalizeKey(name)
+    if onlineFriends[key] == true then return end
+    onlineFriends[key] = true
+    if dmUI ~= nil and dmUI:isVisible() and dmStore ~= nil and dmStore:getTab(key) ~= nil then
+        refreshUI()
+    end
 end
 
 local function OnCombatStateChanged(arg1, arg2)
@@ -223,29 +262,33 @@ end
 
 local function lookupUnitName(unit)
     if unit == nil or not (api.Unit and api.Unit.GetUnitNameById) then return "" end
-    local ok, name = pcall(api.Unit.GetUnitNameById, api.Unit, unit)
-    return (ok and type(name) == "string") and cleanPeerName(name) or ""
+    local name = api.Unit:GetUnitNameById(unit)
+    return type(name) == "string" and cleanPeerName(name) or ""
+end
+
+local function isSameNameKey(name, selfKey)
+    return selfKey ~= "" and storeLib.normalizeKey(name) == selfKey
 end
 
 local function resolveWhisper(channelId, unit, playerName, speakerName, specifyName)
+    if channelId ~= CHAT_WHISPER_IN and channelId ~= CHAT_WHISPER_OUT then return nil, "" end
     local selfKey = playerName and storeLib.normalizeKey(playerName) or ""
     local speaker = cleanPeerName(speakerName)
     local specify = cleanPeerName(specifyName)
-    local function isSelf(name) return selfKey ~= "" and storeLib.normalizeKey(name) == selfKey end
 
     if channelId == CHAT_WHISPER_IN then
-        if speaker ~= "" and isSelf(speaker) and specify ~= "" and not isSelf(specify) then
+        if speaker ~= "" and isSameNameKey(speaker, selfKey) and specify ~= "" and not isSameNameKey(specify, selfKey) then
             return "out", specify
         end
-        if speaker ~= "" and not isSelf(speaker) then return "in", speaker end
-        if specify ~= "" and not isSelf(specify) then return "in", specify end
+        if speaker ~= "" and not isSameNameKey(speaker, selfKey) then return "in", speaker end
+        if specify ~= "" and not isSameNameKey(specify, selfKey) then return "in", specify end
         local uName = lookupUnitName(unit)
-        if uName ~= "" and not isSelf(uName) then return "in", uName end
-    elseif channelId == CHAT_WHISPER_OUT then
-        if specify ~= "" and not isSelf(specify) then return "out", specify end
-        if speaker ~= "" and not isSelf(speaker) then return "out", speaker end
+        if uName ~= "" and not isSameNameKey(uName, selfKey) then return "in", uName end
+    else
+        if specify ~= "" and not isSameNameKey(specify, selfKey) then return "out", specify end
+        if speaker ~= "" and not isSameNameKey(speaker, selfKey) then return "out", speaker end
         local uName = lookupUnitName(unit)
-        if uName ~= "" and not isSelf(uName) then return "out", uName end
+        if uName ~= "" and not isSameNameKey(uName, selfKey) then return "out", uName end
     end
     return nil, ""
 end
@@ -294,27 +337,35 @@ local function OnChatMessage(channel, unit, isHostile, speakerName, message, spe
         )
     end
     if type(message) ~= "string" or message == "" then return end
-    local channelId, playerName = tonumber(channel) or channel, config.getPlayerName()
 
-    if string.find(message, "|g", 1, true) ~= nil then
+    if strFind(message, "|g", 1, true) ~= nil then
         learnEmotes(message)
-        if dmUI ~= nil and dmUI:isCapturingAvatar() and (playerName == nil or speakerName == playerName) then
-            local emotes = storeLib.extractEmotes(message)
-            if #emotes > 0 then dmUI:receiveCapturedEmote(emotes[1]) end
+        if dmUI ~= nil and dmUI:isCapturingAvatar() then
+            local pName = config.getPlayerName()
+            if pName == nil or speakerName == pName then
+                local emotes = storeLib.extractEmotes(message)
+                if #emotes > 0 then dmUI:receiveCapturedEmote(emotes[1]) end
+            end
         end
     end
-    if playerName ~= nil and cleanPeerName(speakerName):lower() == playerName:lower() and storeLib.trim(message):lower() == "dmdebug" then
-        if settings ~= nil then
-            settings.debugMode = not settings.debugMode
-            saveSettings()
-            applySettings()
+    if #message <= 15 and (message == "dmdebug" or storeLib.trim(message):lower() == "dmdebug") then
+        local pName = config.getPlayerName()
+        if pName ~= nil and cleanPeerName(speakerName):lower() == pName:lower() then
+            if settings ~= nil then
+                settings.debugMode = not settings.debugMode
+                saveSettings()
+                applySettings()
+            end
+            api.Log:Info("[Direct Messages] Debug mode " .. (isDebugEnabled() and "enabled" or "disabled") .. " (player=" .. tostring(pName) .. ").")
+            return
         end
-        api.Log:Info("[Direct Messages] Debug mode " .. (isDebugEnabled() and "enabled" or "disabled") .. " (player=" .. tostring(playerName) .. ").")
-        return
     end
 
+    local channelId = tonumber(channel) or channel
+    if channelId ~= CHAT_WHISPER_IN and channelId ~= CHAT_WHISPER_OUT then return end
+    local playerName = config.getPlayerName()
     local direction, peerName = resolveWhisper(channelId, unit, playerName, speakerName, specifyName)
-    if isDebugEnabled() and (direction ~= nil or (type(channelId) == "number" and channelId < 0)) then
+    if isDebugEnabled() then
         api.Log:Info("[DM resolved] dir=" .. tostring(direction) .. " peer=" .. tostring(peerName))
     end
     if direction == nil or peerName == "" then return end
@@ -380,6 +431,7 @@ local function OnLoad()
     savedHistoryAll, dmStore, historyLoaded = nil, nil, false
     onlineFriends, inCombat, confirmingClearAll, searchQuery = {}, false, false, ""
     settingsDirty, historyDirty, settingsSaveTimerMs, historySaveTimerMs = false, false, 0, 0
+    cachedDisplayTab, cachedDisplayVersion, cachedDisplayKey, cachedDisplayLines = nil, nil, nil, nil
 
     settings = config.loadSettings()
     W.setAvatarMeta(config.getAvatarMeta())
@@ -411,6 +463,7 @@ local function OnUnload()
     config.resetPlayerCache()
     dmStore, historyLoaded, savedHistoryAll = nil, false, nil
     onlineFriends, inCombat, confirmingClearAll = {}, false, false
+    cachedDisplayTab, cachedDisplayVersion, cachedDisplayKey, cachedDisplayLines = nil, nil, nil, nil
 end
 
 addon.OnLoad = OnLoad

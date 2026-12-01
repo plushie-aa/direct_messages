@@ -25,12 +25,10 @@ local function isStackUpward(settings)
     local pos = type(settings) == "table" and settings.notifyPos or nil
     if type(pos) == "table" and type(pos.y) == "number" then
         local sh = 1080
-        pcall(function()
-            if api.Interface and api.Interface.GetScreenHeight then
-                local v = tonumber(api.Interface:GetScreenHeight())
-                if v and v > 0 then sh = v / W.uiScale() end
-            end
-        end)
+        if api.Interface and api.Interface.GetScreenHeight then
+            local v = tonumber(api.Interface:GetScreenHeight())
+            if v and v > 0 then sh = v / W.uiScale() end
+        end
         return pos.y > (sh * 0.62)
     end
     local a = type(settings) == "table" and settings.notifyAnchor or "topright"
@@ -49,7 +47,10 @@ local function anchorCard(notif, settings, offsetY)
     W.reanchor(notif, "UIParent", cfg.x, cfg.y + dy, cfg.point)
 end
 
-local function clearCard(card)
+local function clearCard(self, card)
+    if card.active then
+        self.activeCount = math.max(0, (self.activeCount or 0) - 1)
+    end
     card.active = false
     card.timerMs = 0
     card.peerKey = nil
@@ -92,15 +93,12 @@ local function resolveCardColors(card, rc)
 end
 
 local function applyCardFonts(notif, m, col)
-    pcall(function()
-        notif._sender.style:SetFontSize(m.nfs)
-        notif._msg.style:SetFontSize(m.msgFs)
-        if notif._emoteMsg ~= nil then
-            notif._emoteMsg.style:SetFontSize(m.msgFs)
-            notif._emoteMsg.style:SetColor(col.body[1], col.body[2], col.body[3], 1)
-            notif._emoteMsg.style:SetShadow(not col.isLight)
-        end
-    end)
+    if notif._sender.style then notif._sender.style:SetFontSize(m.nfs) end
+    if notif._msg.style then notif._msg.style:SetFontSize(m.msgFs) end
+    if notif._emoteMsg ~= nil and notif._emoteMsg.style then
+        notif._emoteMsg.style:SetFontSize(m.msgFs)
+        W.setTextStyle(notif._emoteMsg, col.body, not col.isLight)
+    end
 end
 
 local function renderEmoteBody(card, notif, rawMsg, m, isLight)
@@ -133,8 +131,8 @@ local function renderTextBody(card, notif, rawMsg, m)
 
     notif._msg:SetExtent(m.msgW, m.lineH * 3 + 4)
     notif._msg:SetText(text)
-    local okH, measuredH = pcall(function() return notif._msg.GetTextHeight and notif._msg:GetTextHeight() or nil end)
-    if okH and type(measuredH) == "number" and measuredH > 0 then
+    local measuredH = notif._msg.GetTextHeight and notif._msg:GetTextHeight() or nil
+    if type(measuredH) == "number" and measuredH > 0 then
         msgH = W.clamp(math.ceil(measuredH) + 3, m.lineH + 2, m.lineH * 3 + 6)
     end
     W.reanchor(notif._msg, notif, 10, 6 + m.senderH)
@@ -202,8 +200,7 @@ local function buildCard(self, idx, settings)
         if key ~= nil and self.handlers.onNotificationClicked then self.handlers.onNotificationClicked(key) end
     end)
     W.enableDrag(hit, function()
-        local shiftDown = false
-        pcall(function() shiftDown = api.Input:IsShiftKeyDown() == true end)
+        local shiftDown = api.Input and api.Input.IsShiftKeyDown and api.Input:IsShiftKeyDown() == true
         if not shiftDown then return end
         self.draggingCard = card
         notif:StartMoving()
@@ -227,8 +224,8 @@ local function buildCard(self, idx, settings)
     })
     notif._sender = W.createLabel(notif, "dmNotifSender" .. idx, "", 10, 5, DEFAULT_W - 34, 15, 11, W.TEXT_WHITE, ALIGN.LEFT)
     notif._msg = W.createTextbox(notif, "dmNotifMsg" .. idx, "", 10, 22, DEFAULT_W - 20, 18, 10, W.TEXT_BODY_DARK, ALIGN.LEFT)
-    pcall(function() notif._msg:SetAutoWordwrap(true) end)
-    pcall(function() notif._msg:SetLineSpace(2) end)
+    if notif._msg.SetAutoWordwrap then notif._msg:SetAutoWordwrap(true) end
+    if notif._msg.SetLineSpace then notif._msg:SetLineSpace(2) end
     notif._emoteMsg = W.createEmoteWidget(notif, "dmNotifEmote" .. idx, 10, 22, DEFAULT_W - 20, 24, 10, W.TEXT_BODY_DARK, ALIGN.LEFT, 3, 2)
     notif._closeBtn = W.createButton(notif, "dmNotifClose" .. idx, "x", DEFAULT_W - 19, 4, 15, 15, W.TONE_CLOSE_X, function()
         self:dismissCard(card)
@@ -261,6 +258,7 @@ end
 function Methods:layout(settings, resolvedColors)
     if settings ~= nil then self.lastSettings = settings end
     if resolvedColors ~= nil then self.resolvedColors = resolvedColors end
+    if (self.activeCount or 0) <= 0 then return end
     local s = self.lastSettings or {}
     local active = {}
     for _, card in ipairs(self.cards) do
@@ -277,10 +275,7 @@ function Methods:layout(settings, resolvedColors)
 end
 
 function Methods:isVisible()
-    for _, card in ipairs(self.cards) do
-        if card.active then return true end
-    end
-    return false
+    return (self.activeCount or 0) > 0
 end
 
 function Methods:refreshTimer()
@@ -292,21 +287,23 @@ end
 
 function Methods:dismissCard(card)
     if card == nil then return end
-    clearCard(card)
+    clearCard(self, card)
     self:layout()
 end
 
 function Methods:dismissForPeer(peerKey)
-    if peerKey == nil then return end
+    if peerKey == nil or (self.activeCount or 0) <= 0 then return end
     local changed = false
     for _, card in ipairs(self.cards) do
-        if card.active and card.peerKey == peerKey then clearCard(card); changed = true end
+        if card.active and card.peerKey == peerKey then clearCard(self, card); changed = true end
     end
     if changed then self:layout() end
 end
 
 function Methods:hideAll()
-    for _, card in ipairs(self.cards) do clearCard(card) end
+    if (self.activeCount or 0) <= 0 then return end
+    for _, card in ipairs(self.cards) do clearCard(self, card) end
+    self.activeCount = 0
 end
 
 function Methods:show(peerKey, senderName, previewText, opts)
@@ -316,7 +313,10 @@ function Methods:show(peerKey, senderName, previewText, opts)
     self.durationMs = W.clamp(tonumber(s.notifyDuration) or 5, 2, 15) * 1000
     self.seq = (self.seq or 0) + 1
 
-    target.active = true
+    if not target.active then
+        target.active = true
+        self.activeCount = (self.activeCount or 0) + 1
+    end
     target.peerKey = peerKey
     target.senderName = senderName or ""
     target.senderColor = options.color
@@ -329,16 +329,17 @@ function Methods:show(peerKey, senderName, previewText, opts)
 
     self:layout()
     target.win:Show(true)
-    pcall(function() target.win:Raise(3) end)
+    if target.win.Raise then target.win:Raise(3) end
 end
 
 function Methods:onUpdate(dt)
+    if (self.activeCount or 0) <= 0 then return end
     local step = W.clamp(tonumber(dt) or 16, 0, 250)
     local anyExpired = false
     for _, card in ipairs(self.cards) do
         if card.active and self.draggingCard ~= card and card.timerMs > 0 then
             card.timerMs = card.timerMs - step
-            if card.timerMs <= 0 then clearCard(card); anyExpired = true end
+            if card.timerMs <= 0 then clearCard(self, card); anyExpired = true end
         end
     end
     if anyExpired then self:layout() end
@@ -346,6 +347,7 @@ end
 
 function Methods:free()
     self.draggingCard = nil
+    self.activeCount = 0
     for idx, card in ipairs(self.cards) do
         if card.win ~= nil then api.Interface:Free(card.win); card.win = nil end
         self.cards[idx] = nil
@@ -354,7 +356,7 @@ end
 
 function notifications.create(settings, handlers)
     local self = W.bindMethods({
-        cards = {}, seq = 0, durationMs = DEFAULT_DURATION_MS,
+        cards = {}, seq = 0, activeCount = 0, durationMs = DEFAULT_DURATION_MS,
         draggingCard = nil, lastSettings = settings, resolvedColors = {},
         handlers = handlers or {},
     }, Methods)

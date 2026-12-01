@@ -26,7 +26,10 @@ function Methods:updateUnread(count, rc, alpha)
     local has = (count > 0)
 
     self.btn._hasUnread = has
-    self.btn._label:SetText(has and ("DMs (" .. tostring(count) .. ")") or "DMs")
+    if self.btn._lastCount ~= count then
+        self.btn._lastCount = count
+        self.btn._label:SetText(has and ("DMs (" .. tostring(count) .. ")") or "DMs")
+    end
     W.setTextStyle(self.btn._label, has and W.TEXT_WHITE or (isLight and W.TEXT_BODY_LIGHT or W.TEXT_TAB_DARK), has or not isLight)
     W.setDrawableColor(self.btn._fill, has and unreadFill or bgC, alpha or 0.95)
     W.setDrawableColor(self.btn._accent, has and unreadC or (rc.accent or { 0.90, 0.58, 0.98, 1 }))

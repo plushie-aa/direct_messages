@@ -21,14 +21,26 @@ local function clampRgb(rgb)
     }
 end
 
+local function bumpVersion(tab)
+    if tab ~= nil then tab.version = (tab.version or 0) + 1 end
+end
+
 local function trimMessages(tab, maxMessages)
-    while #tab.messages > maxMessages do
+    local total = #tab.messages
+    if total <= maxMessages then return end
+    local drop = total - maxMessages
+    if drop == 1 then
         table.remove(tab.messages, 1)
-        if tab.newMarkerIndex ~= nil then
-            tab.newMarkerIndex = tab.newMarkerIndex - 1
-            if tab.newMarkerIndex < 1 then tab.newMarkerIndex = nil end
-        end
+    else
+        local kept = {}
+        for i = drop + 1, total do kept[i - drop] = tab.messages[i] end
+        tab.messages = kept
     end
+    if tab.newMarkerIndex ~= nil then
+        tab.newMarkerIndex = tab.newMarkerIndex - drop
+        if tab.newMarkerIndex < 1 then tab.newMarkerIndex = nil end
+    end
+    bumpVersion(tab)
 end
 
 local function moveToFront(order, key)
@@ -93,7 +105,7 @@ local function restoreTab(self, rawTab)
         unread = tonumber(rawTab.unread) or 0,
         pinned = rawTab.pinned == true, muted = rawTab.muted == true,
         color = clampRgb(rawTab.color), avatar = av,
-        newMarkerIndex = nil, lastSeq = self.seq,
+        newMarkerIndex = nil, lastSeq = self.seq, version = 1,
     }
     table.insert(self.order, key)
 end
@@ -134,13 +146,17 @@ function Methods:selectTab(peerNameOrKey)
 
     if self.activeKey ~= nil and self.activeKey ~= key then
         local prev = self.tabs[self.activeKey]
-        if prev ~= nil then prev.newMarkerIndex = nil end
+        if prev ~= nil and prev.newMarkerIndex ~= nil then
+            prev.newMarkerIndex = nil
+            bumpVersion(prev)
+        end
     end
     self.activeKey = key
-    if (tab.unread or 0) > 0 and #(tab.messages or {}) > 0 then
-        tab.newMarkerIndex = math.max(1, #tab.messages - tab.unread + 1)
-    else
-        tab.newMarkerIndex = nil
+    local nextMarker = ((tab.unread or 0) > 0 and #(tab.messages or {}) > 0)
+        and math.max(1, #tab.messages - tab.unread + 1) or nil
+    if tab.newMarkerIndex ~= nextMarker then
+        tab.newMarkerIndex = nextMarker
+        bumpVersion(tab)
     end
     tab.unread = 0
     return tab
@@ -149,6 +165,7 @@ end
 function Methods:markTabRead(peerNameOrKey)
     local tab = self.tabs[normalizeKey(peerNameOrKey)]
     if tab == nil then return false end
+    if tab.newMarkerIndex ~= nil then bumpVersion(tab) end
     tab.unread = 0; tab.newMarkerIndex = nil
     return true
 end
@@ -158,7 +175,12 @@ function Methods:markTabUnread(peerNameOrKey)
     local tab = self.tabs[key]
     if tab == nil then return false end
     tab.unread = math.max(1, tab.unread or 0)
-    if type(tab.messages) == "table" and #tab.messages > 0 then tab.newMarkerIndex = #tab.messages end
+    if type(tab.messages) == "table" and #tab.messages > 0 then
+        if tab.newMarkerIndex ~= #tab.messages then
+            tab.newMarkerIndex = #tab.messages
+            bumpVersion(tab)
+        end
+    end
     if self.activeKey == key then self.activeKey = nil end
     return true
 end
@@ -167,7 +189,11 @@ function Methods:markActiveRead()
     local tab = self:getActiveTab()
     if tab == nil then return end
     if (tab.unread or 0) > 0 and #(tab.messages or {}) > 0 then
-        tab.newMarkerIndex = math.max(1, #tab.messages - tab.unread + 1)
+        local nextMarker = math.max(1, #tab.messages - tab.unread + 1)
+        if tab.newMarkerIndex ~= nextMarker then
+            tab.newMarkerIndex = nextMarker
+            bumpVersion(tab)
+        end
     end
     tab.unread = 0
 end
@@ -175,7 +201,10 @@ end
 function Methods:markAllRead()
     for _, key in ipairs(self.order) do
         local tab = self.tabs[key]
-        if tab ~= nil then tab.unread = 0; tab.newMarkerIndex = nil end
+        if tab ~= nil then
+            if tab.newMarkerIndex ~= nil then bumpVersion(tab) end
+            tab.unread = 0; tab.newMarkerIndex = nil
+        end
     end
 end
 
@@ -236,7 +265,7 @@ function Methods:addMessage(peerName, text, options)
     local tab, isNewTab = self.tabs[key], false
     if tab == nil then
         isNewTab = true
-        tab = { key = key, name = displayName, messages = {}, unread = 0, pinned = false, muted = false, newMarkerIndex = nil, lastSeq = 0 }
+        tab = { key = key, name = displayName, messages = {}, unread = 0, pinned = false, muted = false, newMarkerIndex = nil, lastSeq = 0, version = 0 }
         self.tabs[key] = tab
     else
         tab.name = displayName
@@ -249,6 +278,7 @@ function Methods:addMessage(peerName, text, options)
         time = type(opts.time) == "string" and opts.time or "",
         date = type(opts.date) == "string" and opts.date or nil,
     })
+    bumpVersion(tab)
     trimMessages(tab, self.maxMessages)
     moveToFront(self.order, key)
     while #self.order > self.maxTabs do evictOldestTab(self, key) end
@@ -280,6 +310,7 @@ function Methods:clearTab(peerNameOrKey)
     local tab = self.tabs[normalizeKey(peerNameOrKey)]
     if tab == nil then return false end
     tab.messages, tab.unread, tab.newMarkerIndex = {}, 0, nil
+    bumpVersion(tab)
     return true
 end
 

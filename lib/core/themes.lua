@@ -95,6 +95,13 @@ themes.SOUNDS = {
     { key = "alert",                label = "Ranking + Book", keys = { "ranking", "skill_book" } },
 }
 
+local SOUND_BY_KEY = {}
+local NEXT_SOUND_KEY = {}
+for i, s in ipairs(themes.SOUNDS) do
+    SOUND_BY_KEY[s.key] = s
+    NEXT_SOUND_KEY[s.key] = themes.SOUNDS[(i % #themes.SOUNDS) + 1].key
+end
+
 function themes.copyPreset(presetKey)
     local src = themes.PRESETS[presetKey] or themes.PRESETS.default
     local out = {}
@@ -103,20 +110,17 @@ function themes.copyPreset(presetKey)
 end
 
 function themes.getSoundKeys(soundKey)
-    for _, s in ipairs(themes.SOUNDS) do if s.key == soundKey then return s.keys end end
-    return themes.SOUNDS[1].keys
+    local s = SOUND_BY_KEY[soundKey]
+    return s ~= nil and s.keys or themes.SOUNDS[1].keys
 end
 
 function themes.getSoundLabel(soundKey)
-    for _, s in ipairs(themes.SOUNDS) do if s.key == soundKey then return s.label end end
-    return themes.SOUNDS[1].label
+    local s = SOUND_BY_KEY[soundKey]
+    return s ~= nil and s.label or themes.SOUNDS[1].label
 end
 
 function themes.nextSoundKey(currentKey)
-    for i, s in ipairs(themes.SOUNDS) do
-        if s.key == currentKey then return themes.SOUNDS[(i % #themes.SOUNDS) + 1].key end
-    end
-    return themes.SOUNDS[1].key
+    return NEXT_SOUND_KEY[currentKey] or themes.SOUNDS[1].key
 end
 
 -- Perceived relative luminance (0..1) from a 0..1 RGB table.
@@ -159,13 +163,17 @@ function themes.resolveColors(settings)
 end
 
 -- Computes the popup palette shared by Settings, Color Picker, Avatar Picker, and DM action buttons.
-function themes.computePopupPalette(settings)
+function themes.computePopupPalette(settings, resolved)
     local alpha = clamp(tonumber(settings and settings.opacity) or 95, 20, 100) / 100
     local borderAlpha = clamp(alpha + 0.15, 0.28, 1.0)
-    local winC, sideC, chatC = pickColor(settings, "windowBg"), pickColor(settings, "sidebarBg"), pickColor(settings, "chatBg")
-    local selC, accentC = pickColor(settings, "selected"), pickColor(settings, "accent")
+    local rc = type(resolved) == "table" and resolved or nil
+    local winC = (rc and rc.windowBg) or pickColor(settings, "windowBg")
+    local sideC = (rc and rc.sidebarBg) or pickColor(settings, "sidebarBg")
+    local chatC = (rc and rc.chatBg) or pickColor(settings, "chatBg")
+    local selC = (rc and rc.selected) or pickColor(settings, "selected")
+    local accentC = (rc and rc.accent) or pickColor(settings, "accent")
 
-    local isLight = themes.isLight(sideC) or themes.isLight(winC)
+    local isLight = (rc and rc.sideIsLight) or themes.isLight(sideC) or themes.isLight(winC)
     local isPureBlack = (winC[1] < 0.01 and winC[2] < 0.01 and winC[3] < 0.01 and sideC[1] < 0.01 and sideC[2] < 0.01 and sideC[3] < 0.01)
 
     local bodyC = isPureBlack and { 0, 0, 0, 1 } or sideC

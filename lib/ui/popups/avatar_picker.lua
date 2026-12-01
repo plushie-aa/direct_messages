@@ -98,7 +98,7 @@ local function buildInputControls(self, win)
     self.idEditBg = W.createRect(win, 76, y, 112, 20, { 0.10, 0.10, 0.12, 0.96 })
     self.idEdit = W.createEdit(win, "dmAvIdEdit", 78, y + 1, 108, 18, 10, 128, ALIGN.LEFT)
     registerButton(self, W.createButton(win, "dmAvSetId", "Apply", 194, y, POP_W - 206, 20, nil, function()
-        pcall(function() self.idEdit:ClearFocus() end)
+        if self.idEdit ~= nil and self.idEdit.ClearFocus then self.idEdit:ClearFocus() end
         local raw = storeLib.trim(self.idEdit:GetText() or "")
         if raw == "" then return end
         if self.mode == "images" or raw:find("[%.%a]") then
@@ -272,14 +272,14 @@ function Methods:open(targetKey, displayName, currentAvatar, knownEmotes, knownI
     if self.window ~= nil then
         W.anchorBeside(self.window, anchorWidget, POP_W, 8)
         self.window:Show(true)
-        pcall(function() self.window:Raise(3) end)
+        if self.window.Raise then self.window:Raise(3) end
     end
 end
 
 function Methods:hide()
     self.capturing = false
     W.clearTooltip(self.window)
-    if self.idEdit ~= nil then pcall(function() self.idEdit:ClearFocus() end) end
+    if self.idEdit ~= nil and self.idEdit.ClearFocus then self.idEdit:ClearFocus() end
     if self.window ~= nil then self.window:Show(false) end
 end
 

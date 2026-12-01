@@ -67,21 +67,22 @@ local function registerButton(self, btn, customHover)
 end
 
 local function pickWheelColor(self, btn)
-    pcall(function()
-        local mx, my = api.Input:GetMousePos()
-        local wx, wy = btn:GetEffectiveOffset()
-        local ew, eh
-        pcall(function() ew, eh = btn:GetEffectiveExtent() end)
-        if type(ew) ~= "number" or ew <= 0 then ew = WHEEL_SIZE * W.uiScale(); eh = ew end
-        if type(eh) ~= "number" or eh <= 0 then eh = ew end
-        local rx, ry = ew / 2, eh / 2
-        local dx, dy = (mx - wx) - rx, (my - wy) - ry
-        local dist = math.sqrt(dx * dx + dy * dy)
-        if dist > rx then return end
-        self.h = math.deg(math.atan2(dy, dx)) % 360
-        self.s = math.min(1, dist / (rx - 2))
-        self:applyHSV()
-    end)
+    if not (api.Input and api.Input.GetMousePos and btn and btn.GetEffectiveOffset) then return end
+    local mx, my = api.Input:GetMousePos()
+    local wx, wy = btn:GetEffectiveOffset()
+    mx, my, wx, wy = tonumber(mx), tonumber(my), tonumber(wx), tonumber(wy)
+    if not mx or not my or not wx or not wy then return end
+    local ew, eh
+    if btn.GetEffectiveExtent then ew, eh = btn:GetEffectiveExtent() end
+    if type(ew) ~= "number" or ew <= 0 then ew = WHEEL_SIZE * W.uiScale(); eh = ew end
+    if type(eh) ~= "number" or eh <= 0 then eh = ew end
+    local rx, ry = ew / 2, eh / 2
+    local dx, dy = (mx - wx) - rx, (my - wy) - ry
+    local dist = math.sqrt(dx * dx + dy * dy)
+    if dist > rx then return end
+    self.h = math.deg(math.atan2(dy, dx)) % 360
+    self.s = math.min(1, dist / (rx - 2))
+    self:applyHSV()
 end
 
 local function buildPreviewSwatch(self, win)
@@ -92,13 +93,16 @@ end
 
 local function buildColorWheel(self, win)
     local wheelBtn = W.createHitButton(win, "dmClrWheel", 70, 38, WHEEL_SIZE, WHEEL_SIZE)
-    pcall(function()
+    if wheelBtn.CreateImageDrawable then
         local d = wheelBtn:CreateImageDrawable("Textures/Defaults/White.dds", "background")
-        pcall(function() d:SetSRGB(false) end)
-        d:SetTgaTexture(TEX_DIR .. "colorwheel.png")
-        d:SetCoords(0, 0, WHEEL_SIZE, WHEEL_SIZE)
-        W.fillDrawable(d, wheelBtn, 0)
-    end)
+        if d ~= nil and d.SetTgaTexture then
+            if d.SetSRGB then d:SetSRGB(false) end
+            if pcall(d.SetTgaTexture, d, TEX_DIR .. "colorwheel.png") then
+                d:SetCoords(0, 0, WHEEL_SIZE, WHEEL_SIZE)
+                W.fillDrawable(d, wheelBtn, 0)
+            end
+        end
+    end
     wheelBtn:SetHandler("OnClick", function(btn) pickWheelColor(self, btn) end)
 end
 
@@ -244,7 +248,7 @@ function Methods:open(targetKey, title, currentColor, defaultColor, anchorWidget
     if self.window ~= nil then
         W.anchorBeside(self.window, anchorWidget, POPUP_W, 8)
         self.window:Show(true)
-        pcall(function() self.window:Raise(2) end)
+        if self.window.Raise then self.window:Raise(2) end
     end
 end
 
@@ -252,6 +256,10 @@ function Methods:hide()
     self.slidingBright = false
     self:flushCommit()
     if self.window ~= nil then self.window:Show(false) end
+end
+
+function Methods:isVisible()
+    return self.window ~= nil and self.window:IsVisible() == true
 end
 
 function Methods:applyTheme(p)

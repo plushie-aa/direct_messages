@@ -142,6 +142,13 @@ local function buildRow(self, pane, i, onScroll)
 
     row:SetHandler("OnWheelUp", function() onScroll(-3) end)
     row:SetHandler("OnWheelDown", function() onScroll(3) end)
+    row.isVisible = false
+    row.lastDivVisible = false
+    row.emoteVisible = false
+    row.bodyVisible = true
+    row.hasHeaderText = false
+    row.renderedLine = nil
+    row.renderedVer = 0
     row:Show(false)
     return row
 end
@@ -158,15 +165,26 @@ local function buildFooter(self, pane)
 end
 
 local function hideRow(row)
+    if not row.isVisible then return end
+    row.isVisible = false
+    row.renderedLine = nil
     row:Show(false); row.lineKind = nil; row.lineDirection = nil
     W.setAvatarSlot(row.headerAvatarSlot, nil)
-    if row.emoteWidget ~= nil then row.emoteWidget:Show(false); row.lastEmoteText = nil end
+    if row.emoteWidget ~= nil and row.emoteVisible then
+        row.emoteWidget:Show(false); row.emoteVisible = false; row.lastEmoteText = nil
+    end
 end
 
 local function renderDivider(row, line, ctx)
     W.setAvatarSlot(row.headerAvatarSlot, nil)
-    if row.emoteWidget ~= nil then row.emoteWidget:Show(false); row.lastEmoteText = nil end
-    row.senderLabel:SetText(""); row.timeLabel:SetText(""); row.bodyLabel:Show(false)
+    if row.emoteWidget ~= nil and row.emoteVisible then
+        row.emoteWidget:Show(false); row.emoteVisible = false; row.lastEmoteText = nil
+    end
+    if row.hasHeaderText then
+        row.senderLabel:SetText(""); row.timeLabel:SetText("")
+        row.hasHeaderText = false
+    end
+    if row.bodyVisible then row.bodyLabel:Show(false); row.bodyVisible = false end
     local isNew = (line.kind == "new")
     local col = isNew and ctx.unreadC or ctx.divC
     W.setDrawableColor(row.divLeft, col, 0.85); W.setDrawableColor(row.divRight, col, 0.85)
@@ -188,40 +206,79 @@ local function renderHeader(self, row, line, ctx)
 
     local senderText = line.sender or ""
     local maxSenderW = math.max(40, ctx.bodyW - ctx.timeW - 8)
-    local measuredW
-    pcall(function() if row.senderLabel.style.GetTextWidth then measuredW = row.senderLabel.style:GetTextWidth(senderText) end end)
+    local measuredW = self.senderWidthCache[senderText]
+    if measuredW == nil then
+        measuredW = (row.senderLabel.style and row.senderLabel.style.GetTextWidth)
+            and row.senderLabel.style:GetTextWidth(senderText) or false
+        self.senderWidthCache[senderText] = measuredW
+    end
     local senderW = (type(measuredW) == "number" and measuredW > 0)
         and math.min(maxSenderW, math.ceil(measuredW) + 2)
         or math.min(maxSenderW, math.floor(#senderText * ctx.fs * 0.56) + 4)
 
-    W.reanchor(row.senderLabel, row, ctx.contentX, 0)
+    if row.lastSenderX ~= ctx.contentX then
+        row.lastSenderX = ctx.contentX
+        W.reanchor(row.senderLabel, row, ctx.contentX, 0)
+    end
     row.senderLabel:SetExtent(senderW + 2, ctx.baseRowH); row.senderLabel:SetText(senderText)
     W.setTextStyle(row.senderLabel, line.direction == "out" and ctx.outC or ctx.inC)
 
-    W.reanchor(row.timeLabel, row, ctx.contentX + senderW + 6, ctx.timeOffsetY)
+    local timeX = ctx.contentX + senderW + 6
+    if row.lastTimeX ~= timeX or row.lastTimeY ~= ctx.timeOffsetY then
+        row.lastTimeX, row.lastTimeY = timeX, ctx.timeOffsetY
+        W.reanchor(row.timeLabel, row, timeX, ctx.timeOffsetY)
+    end
     row.timeLabel:SetExtent(math.max(40, ctx.bodyW - senderW - 6), ctx.baseRowH)
-    row.timeLabel:SetText(formatDiscordTime(line.time or ""))
-    row.bodyLabel:Show(false)
-    if row.emoteWidget ~= nil then row.emoteWidget:Show(false); row.lastEmoteText = nil end
+    local fmtTime = line._fmtTime
+    if fmtTime == nil then
+        fmtTime = formatDiscordTime(line.time or "")
+        line._fmtTime = fmtTime
+    end
+    row.timeLabel:SetText(fmtTime)
+    row.hasHeaderText = true
+    if row.bodyVisible then row.bodyLabel:Show(false); row.bodyVisible = false end
+    if row.emoteWidget ~= nil and row.emoteVisible then
+        row.emoteWidget:Show(false); row.emoteVisible = false; row.lastEmoteText = nil
+    end
 end
 
 local function renderBody(row, line, lineH, ctx)
     W.setAvatarSlot(row.headerAvatarSlot, nil)
-    row.senderLabel:SetText(""); row.timeLabel:SetText("")
+    if row.hasHeaderText then
+        row.senderLabel:SetText(""); row.timeLabel:SetText("")
+        row.hasHeaderText = false
+    end
     local textVal = line.text or ""
     if line.hasEmote and row.emoteWidget ~= nil then
-        W.reanchor(row.emoteWidget, row, ctx.contentX, 0); row.emoteWidget:SetExtent(ctx.bodyW, lineH)
-        local key, ok = W.setEmoteLines(row.emoteWidget, { textVal }, textVal, row.lastEmoteText)
+        if row.lastEmoteX ~= ctx.contentX then
+            row.lastEmoteX = ctx.contentX
+            W.reanchor(row.emoteWidget, row, ctx.contentX, 0)
+        end
+        if row.lastEmoteW ~= ctx.bodyW or row.lastEmoteH ~= lineH then
+            row.lastEmoteW, row.lastEmoteH = ctx.bodyW, lineH
+            row.emoteWidget:SetExtent(ctx.bodyW, lineH)
+        end
+        local key, ok = W.setEmoteLine(row.emoteWidget, textVal, textVal, row.lastEmoteText)
         if ok then
-            row.lastEmoteText = key; row.bodyLabel:Show(false); row.emoteWidget:Show(true)
+            row.lastEmoteText = key
+            if row.bodyVisible then row.bodyLabel:Show(false); row.bodyVisible = false end
+            if not row.emoteVisible then row.emoteWidget:Show(true); row.emoteVisible = true end
             return
         end
-        row.emoteWidget:Show(false)
-    elseif row.emoteWidget ~= nil then
-        row.emoteWidget:Show(false); row.lastEmoteText = nil
+        if row.emoteVisible then row.emoteWidget:Show(false); row.emoteVisible = false end
+    elseif row.emoteWidget ~= nil and row.emoteVisible then
+        row.emoteWidget:Show(false); row.emoteVisible = false; row.lastEmoteText = nil
     end
-    W.reanchor(row.bodyLabel, row, ctx.contentX, 0)
-    row.bodyLabel:SetExtent(ctx.bodyW, lineH); row.bodyLabel:SetText(textVal); row.bodyLabel:Show(true)
+    if row.lastBodyX ~= ctx.contentX then
+        row.lastBodyX = ctx.contentX
+        W.reanchor(row.bodyLabel, row, ctx.contentX, 0)
+    end
+    if row.lastBodyW ~= ctx.bodyW or row.lastBodyH ~= lineH then
+        row.lastBodyW, row.lastBodyH = ctx.bodyW, lineH
+        row.bodyLabel:SetExtent(ctx.bodyW, lineH)
+    end
+    row.bodyLabel:SetText(textVal)
+    if not row.bodyVisible then row.bodyLabel:Show(true); row.bodyVisible = true end
 end
 
 local Methods = {}
@@ -229,6 +286,8 @@ local Methods = {}
 function Methods:layout(win, chatX, chatW, bodyH)
     self.width, self.bodyH = chatW, bodyH
     self.viewportH = bodyH - HEADER_H - FOOTER_H - 4
+    self.renderVer = (self.renderVer or 0) + 1
+    self._lastHdrKey = nil
 
     W.reanchor(self.pane, win, chatX, W.PAD)
     self.pane:SetExtent(chatW, bodyH)
@@ -253,6 +312,10 @@ function Methods:layout(win, chatX, chatW, bodyH)
     for _, row in ipairs(self.rows) do
         row:SetExtent(mRowW, rowH)
         row.bodyWidth = mRowW
+        row.lastY, row.lastH = nil, nil
+        row.lastSenderX, row.lastTimeX, row.lastTimeY = nil, nil, nil
+        row.lastBodyX, row.lastBodyW, row.lastBodyH = nil, mRowW, rowH
+        row.lastEmoteX, row.lastEmoteW, row.lastEmoteH = nil, mRowW, emoteH
         row.bodyLabel:SetExtent(row.bodyWidth, rowH)
         if row.emoteWidget ~= nil then row.emoteWidget:SetExtent(row.bodyWidth, emoteH); row.lastEmoteText = nil end
         row.divLeft:SetExtent(divSideW, 1)
@@ -264,6 +327,8 @@ end
 
 function Methods:applyTheme(rc, alpha, borderAlpha)
     self.lastColors = rc
+    self.renderVer = (self.renderVer or 0) + 1
+    self._lastHdrKey = nil
     W.setEdgeBorderColor(self.pane._edges, W.BORDER_DARK, borderAlpha)
     W.setDrawableColor(self.pane._bg, rc.chatBg, alpha)
     W.setDrawableColor(self.headerBg, rc.chatHdr, alpha)
@@ -293,25 +358,44 @@ function Methods:applyTypography(settings, rc)
     self.avatarBox, self.avatarIndent = avBox, avIndent
     self.avatarImgSize = W.clamp(avIndent - 6, 26, 40)
     self.groupSpacing = W.clamp(tonumber(settings.groupSpacing) or 4, 0, 12)
+    if fontChanged then
+        self.senderWidthCache = {}
+        self.renderVer = (self.renderVer or 0) + 1
+    elseif lightChanged then
+        self.renderVer = (self.renderVer or 0) + 1
+    end
 
     local divLineY, shadow = math.floor(divRowH / 2), not rc.chatIsLight
     for _, row in ipairs(self.rows) do
-        row.bodyLabel:SetExtent(row.bodyWidth or (mRowW - 6), msgRowH)
-        if row.emoteWidget ~= nil then row.emoteWidget:SetExtent(row.bodyWidth or (mRowW - 6), emoteRowH) end
-        W.resizeAvatarSlot(row.headerAvatarSlot, avBox, avFontSize, self.avatarImgSize, fontChanged)
-        W.reanchor(row.divLeft, row, 2, divLineY, "TOPLEFT")
-        W.reanchor(row.divRight, row, -2, divLineY, "TOPRIGHT")
-        row.divLabel:SetExtent(64, math.max(14, divRowH - 2))
-        pcall(function()
-            row.senderLabel.style:SetFontSize(fs); row.senderLabel.style:SetShadow(shadow)
-            row.bodyLabel.style:SetFontSize(fs); W.setTextStyle(row.bodyLabel, rc.bodyText, shadow)
-            row.timeLabel.style:SetFontSize(timeFs); W.setTextStyle(row.timeLabel, rc.mutedChat, shadow)
-            row.divLabel.style:SetFontSize(divFs); row.divLabel.style:SetShadow(shadow)
+        if fontChanged then
+            local bw = row.bodyWidth or (mRowW - 6)
+            row.bodyLabel:SetExtent(bw, msgRowH)
+            row.lastBodyW, row.lastBodyH = bw, msgRowH
             if row.emoteWidget ~= nil then
-                row.emoteWidget.style:SetFontSize(fs); W.setTextStyle(row.emoteWidget, rc.bodyText, shadow)
-                if fontChanged or lightChanged then row.lastEmoteText = nil end
+                row.emoteWidget:SetExtent(bw, emoteRowH)
+                row.lastEmoteW, row.lastEmoteH = bw, emoteRowH
             end
-        end)
+            row.lastY, row.lastH = nil, nil
+            W.resizeAvatarSlot(row.headerAvatarSlot, avBox, avFontSize, self.avatarImgSize, true)
+            W.reanchor(row.divLeft, row, 2, divLineY, "TOPLEFT")
+            W.reanchor(row.divRight, row, -2, divLineY, "TOPRIGHT")
+            row.divLabel:SetExtent(64, math.max(14, divRowH - 2))
+            if row.senderLabel.style then row.senderLabel.style:SetFontSize(fs) end
+            if row.bodyLabel.style then row.bodyLabel.style:SetFontSize(fs) end
+            if row.timeLabel.style then row.timeLabel.style:SetFontSize(timeFs) end
+            if row.divLabel.style then row.divLabel.style:SetFontSize(divFs) end
+            if row.emoteWidget ~= nil and row.emoteWidget.style then row.emoteWidget.style:SetFontSize(fs) end
+        end
+        if fontChanged or lightChanged then
+            if row.senderLabel.style then row.senderLabel.style:SetShadow(shadow) end
+            if row.divLabel.style then row.divLabel.style:SetShadow(shadow) end
+        end
+        W.setTextStyle(row.bodyLabel, rc.bodyText, shadow)
+        W.setTextStyle(row.timeLabel, rc.mutedChat, shadow)
+        if row.emoteWidget ~= nil then
+            W.setTextStyle(row.emoteWidget, rc.bodyText, shadow)
+            if fontChanged or lightChanged then row.lastEmoteText = nil end
+        end
     end
 end
 
@@ -321,8 +405,22 @@ function Methods:applyPalette(p)
     W.setBtnStyle(self.latestBtn, p.activeBtn, p.btnHover, p.activeBtnText, p.activeShadow)
 end
 
+function Methods:getMaxOffset(lines, gap)
+    local count = #lines
+    if self._moLines == lines and self._moCount == count and self._moVp == self.viewportH
+        and self._moGap == gap and self._moRow == self.msgRowH
+        and self._moEmote == self.emoteRowH and self._moDiv == self.dividerRowH then
+        return self._moVal
+    end
+    local val = computeMaxOffset(lines, self.viewportH, gap, self.msgRowH, self.emoteRowH, self.dividerRowH)
+    self._moLines, self._moCount, self._moVp = lines, count, self.viewportH
+    self._moGap, self._moRow, self._moEmote, self._moDiv = gap, self.msgRowH, self.emoteRowH, self.dividerRowH
+    self._moVal = val
+    return val
+end
+
 function Methods:scrubScrollFromMouse()
-    local maxOffset = computeMaxOffset(self.displayLines, self.viewportH, self.effectiveGroupGap or self.groupSpacing or 4, self.msgRowH, self.emoteRowH, self.dividerRowH)
+    local maxOffset = self:getMaxOffset(self.displayLines, self.effectiveGroupGap or self.groupSpacing or 4)
     self.scrollbar:applyFromMouse(maxOffset, self.msgOffset, function(nextOffset)
         self.msgOffset, self.pinnedToBottom = nextOffset, (nextOffset >= maxOffset)
         self:renderMessages()
@@ -330,19 +428,34 @@ function Methods:scrubScrollFromMouse()
 end
 
 function Methods:setContent(activeTab, displayLines, selfAvatar, rc)
-    self.lastColors = rc or self.lastColors or {}
-    self.selfAvatar = selfAvatar
+    local nextColors = rc or self.lastColors or {}
+    if nextColors ~= self.lastColors then
+        self.lastColors = nextColors
+        self.renderVer = (self.renderVer or 0) + 1
+        self._lastHdrKey = nil
+    end
+    if self.selfAvatar ~= selfAvatar then
+        self.selfAvatar = selfAvatar
+        self.renderVer = (self.renderVer or 0) + 1
+    end
     local titleColor = self.lastColors.chatIsLight and W.TEXT_BODY_LIGHT or W.TEXT_WHITE
     local mutedColor = self.lastColors.mutedChat or W.TEXT_MUTED_DARK
 
     if activeTab == nil then
+        if self.activeTabAvatar ~= nil or self.activeTabColor ~= nil then
+            self.renderVer = (self.renderVer or 0) + 1
+        end
         self.activeTabEntry, self.activeTabColor, self.activeTabAvatar = nil, nil, nil
+        self._tabColorR, self._tabColorG, self._tabColorB = nil, nil, nil
         W.setAvatarSlot(self.avatarSlot, nil)
-        self.atLabel:Show(false)
-        W.reanchor(self.titleLabel, self.pane, 10, 3)
-        self.titleLabel:SetExtent(math.max(60, self.width - 36), 16)
-        self.titleLabel:SetText("No Conversation"); W.setTextStyle(self.titleLabel, mutedColor)
-        self.replyHintLabel:SetText("Waiting for whispers...")
+        if self._lastHdrKey ~= "__empty__" then
+            self._lastHdrKey = "__empty__"
+            self.atLabel:Show(false)
+            W.reanchor(self.titleLabel, self.pane, 10, 3)
+            self.titleLabel:SetExtent(math.max(60, self.width - 36), 16)
+            self.titleLabel:SetText("No Conversation"); W.setTextStyle(self.titleLabel, mutedColor)
+            self.replyHintLabel:SetText("Waiting for whispers...")
+        end
         self.displayLines = {}
         self.emptyLabel:Show(true)
     else
@@ -351,19 +464,36 @@ function Methods:setContent(activeTab, displayLines, selfAvatar, rc)
             pinned = activeTab.pinned == true, muted = activeTab.muted == true,
             color = activeTab.color, avatar = activeTab.avatar,
         }
-        self.activeTabColor = (type(activeTab.color) == "table") and W.rgbToUnit(activeTab.color, themes.PRESETS.default.incoming, 1) or nil
+        local cr, cg, cb = nil, nil, nil
+        if type(activeTab.color) == "table" then cr, cg, cb = activeTab.color.r, activeTab.color.g, activeTab.color.b end
+        if cr ~= self._tabColorR or cg ~= self._tabColorG or cb ~= self._tabColorB then
+            self._tabColorR, self._tabColorG, self._tabColorB = cr, cg, cb
+            self.activeTabColor = (cr ~= nil) and W.rgbToUnit(activeTab.color, themes.PRESETS.default.incoming, 1) or nil
+            self.renderVer = (self.renderVer or 0) + 1
+            self._lastHdrKey = nil
+        end
         local hasChatAv = (type(activeTab.avatar) == "string" and activeTab.avatar ~= "")
-        self.activeTabAvatar = hasChatAv and activeTab.avatar or nil
+        local nextAv = hasChatAv and activeTab.avatar or nil
+        if self.activeTabAvatar ~= nextAv then
+            self.activeTabAvatar = nextAv
+            self.renderVer = (self.renderVer or 0) + 1
+            self._lastHdrKey = nil
+        end
         W.setAvatarSlot(self.avatarSlot, activeTab.avatar)
-        self.atLabel:Show(not hasChatAv)
-        local titleX = hasChatAv and 32 or 20
-        W.reanchor(self.titleLabel, self.pane, titleX, 3)
-        self.titleLabel:SetExtent(math.max(60, self.width - titleX - 26), 16)
-        self.titleLabel:SetText(activeTab.name); W.setTextStyle(self.titleLabel, self.activeTabColor or titleColor)
-        self.replyHintLabel:SetText("/w " .. activeTab.name .. " <message>")
+        local hdrKey = activeTab.key .. "|" .. activeTab.name
+        if self._lastHdrKey ~= hdrKey then
+            self._lastHdrKey = hdrKey
+            self.atLabel:Show(not hasChatAv)
+            local titleX = hasChatAv and 32 or 20
+            W.reanchor(self.titleLabel, self.pane, titleX, 3)
+            self.titleLabel:SetExtent(math.max(60, self.width - titleX - 26), 16)
+            self.titleLabel:SetText(activeTab.name); W.setTextStyle(self.titleLabel, self.activeTabColor or titleColor)
+            self.replyHintLabel:SetText("/w " .. activeTab.name .. " <message>")
+        end
         self.displayLines = displayLines or {}
-        self.emptyLabel:Show(#self.displayLines == 0)
-        if #self.displayLines == 0 then self.emptyLabel:SetText("No messages in this tab yet.") end
+        local isEmpty = (#self.displayLines == 0)
+        self.emptyLabel:Show(isEmpty)
+        if isEmpty then self.emptyLabel:SetText("No messages in this tab yet.") end
     end
     self:renderMessages()
 end
@@ -376,23 +506,25 @@ function Methods:renderMessages()
     local gap = hasAnyAvatar and math.max(self.groupSpacing or 4, 8) or (self.groupSpacing or 4)
     self.effectiveGroupGap = gap
 
-    local maxOffset = computeMaxOffset(lines, self.viewportH, gap, self.msgRowH, self.emoteRowH, self.dividerRowH)
+    local maxOffset = self:getMaxOffset(lines, gap)
     self.msgOffset = self.pinnedToBottom and maxOffset or W.clamp(self.msgOffset or 0, 0, maxOffset)
     if self.msgOffset >= maxOffset then self.pinnedToBottom = true end
 
     local rc, fs = self.lastColors or {}, self.fontSize or 11
     local mRowW = self.msgRowW or math.max(120, self.width - MSG_INSET - SB_HIT_W - 2)
-    local ctx = {
-        inC = self.activeTabColor or rc.incoming or W.TEXT_WHITE, outC = rc.outgoing or W.TEXT_WHITE,
-        unreadC = rc.unread or { 0.88, 0.25, 0.31, 1 }, divC = rc.divider or W.BORDER_SUBTLE,
-        mutedC = rc.mutedChat or W.TEXT_MUTED_DARK, avBox = avBox, avImgSize = self.avatarImgSize or 28, contentX = contentX,
-        bodyW = math.max(60, mRowW - contentX), timeW = self.timeColW or 60,
-        baseRowH = self.msgRowH or MSG_ROW_H, fs = fs,
-        timeOffsetY = math.max(1, math.floor((fs - W.clamp(fs - 2, 9, 16)) * 0.55)),
-    }
+    local ctx = self._ctx
+    ctx.inC = self.activeTabColor or rc.incoming or W.TEXT_WHITE
+    ctx.outC = rc.outgoing or W.TEXT_WHITE
+    ctx.unreadC = rc.unread or { 0.88, 0.25, 0.31, 1 }
+    ctx.divC = rc.divider or W.BORDER_SUBTLE
+    ctx.mutedC = rc.mutedChat or W.TEXT_MUTED_DARK
+    ctx.avBox, ctx.avImgSize, ctx.contentX = avBox, self.avatarImgSize or 28, contentX
+    ctx.bodyW, ctx.timeW, ctx.baseRowH, ctx.fs = math.max(60, mRowW - contentX), self.timeColW or 60, self.msgRowH or MSG_ROW_H, fs
+    ctx.timeOffsetY = math.max(1, math.floor((fs - W.clamp(fs - 2, 9, 16)) * 0.55))
 
     local topY = HEADER_H + 3
     local cursorY, maxBottomY, overflowed, visibleCount, prevKind = topY, topY + self.viewportH, false, 0, nil
+    local renderVer = self.renderVer or 0
 
     for i, row in ipairs(self.rows) do
         local line = (not overflowed) and lines[self.msgOffset + i] or nil
@@ -407,18 +539,40 @@ function Methods:renderMessages()
             hideRow(row)
         else
             row.lineKind, row.lineDirection = line.kind, line.direction
-            row:SetHeight(lineH); W.reanchor(row, self.pane, MSG_INSET, nextY); row:Show(true)
+            if row.lastH ~= lineH then
+                row.lastH = lineH
+                row:SetHeight(lineH)
+            end
+            if row.lastY ~= nextY then
+                row.lastY = nextY
+                W.reanchor(row, self.pane, MSG_INSET, nextY)
+            end
+            if not row.isVisible then
+                row.isVisible = true
+                row:Show(true)
+            end
             cursorY, visibleCount, prevKind = nextY + lineH, visibleCount + 1, line.kind
 
-            local isDiv = (line.kind == "date" or line.kind == "new")
-            row.divLeft:SetVisible(isDiv); row.divRight:SetVisible(isDiv); row.divLabel:Show(isDiv)
-            if isDiv then renderDivider(row, line, ctx)
-            elseif line.kind == "header" then renderHeader(self, row, line, ctx)
-            else renderBody(row, line, lineH, ctx) end
+            if row.renderedLine ~= line or row.renderedVer ~= renderVer then
+                row.renderedLine = line
+                row.renderedVer = renderVer
+                local isDiv = (line.kind == "date" or line.kind == "new")
+                if row.lastDivVisible ~= isDiv then
+                    row.lastDivVisible = isDiv
+                    row.divLeft:SetVisible(isDiv); row.divRight:SetVisible(isDiv); row.divLabel:Show(isDiv)
+                end
+                if isDiv then renderDivider(row, line, ctx)
+                elseif line.kind == "header" then renderHeader(self, row, line, ctx)
+                else renderBody(row, line, lineH, ctx) end
+            end
         end
     end
     self.scrollbar:update(#lines, visibleCount, self.msgOffset, maxOffset)
-    self.latestBtn:Show((not self.pinnedToBottom) and maxOffset > 0)
+    local showLatest = (not self.pinnedToBottom) and maxOffset > 0
+    if self._lastLatestVis ~= showLatest then
+        self._lastLatestVis = showLatest
+        self.latestBtn:Show(showLatest)
+    end
 end
 
 function Methods:scrollToBottom()
@@ -427,7 +581,7 @@ function Methods:scrollToBottom()
 end
 
 function Methods:onUpdate(isWinVisible)
-    self.scrollbar:onUpdate(isWinVisible, function() self:scrubScrollFromMouse() end)
+    self.scrollbar:onUpdate(isWinVisible, self._scrubFn)
 end
 
 function Methods:stopDrag()
@@ -435,22 +589,33 @@ function Methods:stopDrag()
 end
 
 function Methods:getTextMeasureFn()
+    local fs = self.fontSize or 11
+    if self._measureFn ~= nil and self._measureFs == fs then
+        return self._measureFn
+    end
     local probe = self.rows and self.rows[1] and self.rows[1].senderLabel or nil
-    if probe == nil then return nil end
-    local emoteW = math.max(20, math.floor((self.fontSize or 11) * 1.55 + 0.5))
-    return function(str)
+    local style = probe and probe.style or nil
+    local getW = style and style.GetTextWidth or nil
+    if getW == nil then return nil end
+    local emoteW = math.max(20, math.floor(fs * 1.55 + 0.5))
+    local fn = function(str)
         if type(str) ~= "string" or str == "" then return 0 end
+        if string.find(str, "|", 1, true) == nil then
+            local measured = getW(style, str)
+            return (type(measured) == "number" and measured > 0) and measured or nil
+        end
         local plain, emoteCount = str:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|g%d+;", "")
         local w = 0
         if plain ~= "" then
-            local ok, measured = pcall(function()
-                return probe.style.GetTextWidth and probe.style:GetTextWidth(plain) or nil
-            end)
-            if not ok or type(measured) ~= "number" or measured <= 0 then return nil end
+            local measured = getW(style, plain)
+            if type(measured) ~= "number" or measured <= 0 then return nil end
             w = measured
         end
         return w + emoteCount * emoteW
     end
+    self._measureFn = fn
+    self._measureFs = fs
+    return fn
 end
 
 function Methods:getDragTargets()
@@ -468,6 +633,7 @@ function chatPane.create(win, chatX, chatW, bodyH, callbacks)
         viewportH = bodyH - HEADER_H - FOOTER_H - 4,
         groupSpacing = 4, lastColors = {}, rows = {}, displayLines = {},
         msgOffset = 0, pinnedToBottom = true,
+        renderVer = 1, senderWidthCache = {}, _ctx = {},
     }, Methods)
 
     local pane = W.createBox(win, "dmChatPane", chatX, W.PAD, chatW, bodyH, W.rgbToUnit(themes.PRESETS.default.chatBg, themes.PRESETS.default.chatBg, 0.98))
@@ -475,7 +641,7 @@ function chatPane.create(win, chatX, chatW, bodyH, callbacks)
 
     local function scrollMessages(delta)
         self.cb.onHideContextMenu()
-        local maxOffset = computeMaxOffset(self.displayLines, self.viewportH, self.effectiveGroupGap or self.groupSpacing or 4, self.msgRowH, self.emoteRowH, self.dividerRowH)
+        local maxOffset = self:getMaxOffset(self.displayLines, self.effectiveGroupGap or self.groupSpacing or 4)
         self.msgOffset = W.clamp(self.msgOffset + delta, 0, maxOffset)
         self.pinnedToBottom = (self.msgOffset >= maxOffset)
         self:renderMessages()
@@ -485,8 +651,9 @@ function chatPane.create(win, chatX, chatW, bodyH, callbacks)
 
     buildHeader(self, pane, scrollMessages)
     for i = 1, MAX_ROWS do self.rows[i] = buildRow(self, pane, i, scrollMessages) end
+    self._scrubFn = function() self:scrubScrollFromMouse() end
     self.scrollbar = scrollbarLib.create(pane, "dmScrollTrack", chatW - SB_HIT_W - 2, HEADER_H + 3, self.viewportH, {
-        onScrub = function() self:scrubScrollFromMouse() end,
+        onScrub = self._scrubFn,
         onWheel = scrollMessages,
     })
     buildFooter(self, pane)

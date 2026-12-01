@@ -2,6 +2,9 @@
 
 local fmt = {}
 
+local strFind, strSub, strGmatch = string.find, string.sub, string.gmatch
+local tInsert = table.insert
+
 local DEFAULT_GROUP_MINUTES = 5
 local MONTH_NAMES = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 
@@ -25,6 +28,7 @@ end
 -- Color tags = 0 width; |g<id>; emotes = 3 chars.
 local function visualLength(str)
     if type(str) ~= "string" then return 0 end
+    if strFind(str, "|", 1, true) == nil then return #str end
     local vis = str:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|g%d+;", "XXX")
     return #vis
 end
@@ -107,9 +111,12 @@ function fmt.normalizeImageAvatar(input)
     return fmt.isImageAvatar(tag) and tag or nil
 end
 
-function fmt.matchesQuery(tab, query)
-    if type(query) ~= "string" then return true end
-    local q = fmt.trim(query):lower()
+function fmt.matchesQuery(tab, query, normalizedQuery)
+    local q = normalizedQuery
+    if q == nil then
+        if type(query) ~= "string" then return true end
+        q = fmt.trim(query):lower()
+    end
     if q == "" then return true end
     if tab == nil then return false end
     if type(tab.name) == "string" and string.find(tab.name:lower(), q, 1, true) ~= nil then return true end
@@ -117,8 +124,11 @@ function fmt.matchesQuery(tab, query)
         for i = #tab.messages, 1, -1 do
             local m = tab.messages[i]
             if type(m) == "table" and type(m.text) == "string" then
-                local plain = m.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower()
-                if string.find(plain, q, 1, true) ~= nil then return true end
+                local plain = m.text
+                if string.find(plain, "|", 1, true) ~= nil then
+                    plain = plain:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                end
+                if string.find(plain:lower(), q, 1, true) ~= nil then return true end
             end
         end
     end
@@ -163,25 +173,37 @@ local function fitsWidth(str, visLen, limit, measureFn, maxPx)
 end
 
 local function wrapParagraph(lines, paragraph, limit, measureFn, maxPx)
-    if paragraph == "" then table.insert(lines, ""); return end
+    if paragraph == "" then tInsert(lines, ""); return end
     local usePx = (type(measureFn) == "function" and type(maxPx) == "number" and maxPx > 0)
     local mFn = usePx and measureFn or nil
+    local paraVis = visualLength(paragraph)
+    if fitsWidth(paragraph, paraVis, limit, mFn, maxPx) then
+        tInsert(lines, paragraph)
+        return
+    end
     local current, currentVis = "", 0
-    for word in string.gmatch(paragraph, "%S+") do
+    for word in strGmatch(paragraph, "%S+") do
         local wVis = visualLength(word)
-        local hasMarkup = (string.find(word, "|", 1, true) ~= nil)
-        if current ~= "" and fitsWidth(current .. " " .. word, currentVis + 1 + wVis, limit, mFn, maxPx) then
-            current, currentVis = current .. " " .. word, currentVis + 1 + wVis
-        else
-            if current ~= "" then table.insert(lines, current) end
-            if hasMarkup or fitsWidth(word, wVis, limit, mFn, maxPx) then
-                current, currentVis = word, wVis
+        local hasMarkup = (strFind(word, "|", 1, true) ~= nil)
+        if current ~= "" then
+            local cand = current .. " " .. word
+            if fitsWidth(cand, currentVis + 1 + wVis, limit, mFn, maxPx) then
+                current, currentVis = cand, currentVis + 1 + wVis
             else
-                current, currentVis = pushLongWord(lines, word, limit, mFn, maxPx)
+                tInsert(lines, current)
+                if hasMarkup or fitsWidth(word, wVis, limit, mFn, maxPx) then
+                    current, currentVis = word, wVis
+                else
+                    current, currentVis = pushLongWord(lines, word, limit, mFn, maxPx)
+                end
             end
+        elseif hasMarkup or fitsWidth(word, wVis, limit, mFn, maxPx) then
+            current, currentVis = word, wVis
+        else
+            current, currentVis = pushLongWord(lines, word, limit, mFn, maxPx)
         end
     end
-    if current ~= "" then table.insert(lines, current) end
+    if current ~= "" then tInsert(lines, current) end
 end
 
 -- Pixel-accurate word wrap when measureFn + maxPx are provided; visual-length fallback otherwise.
@@ -189,12 +211,17 @@ function fmt.wrapText(text, maxChars, measureFn, maxPx)
     local limit = math.max(10, tonumber(maxChars) or 45)
     if type(text) ~= "string" or text == "" then return { "" } end
 
-    local lines, startPos, len = {}, 1, #text
-    while startPos <= len do
-        local nlPos = string.find(text, "\n", startPos, true)
-        local paragraph = nlPos and string.sub(text, startPos, nlPos - 1) or string.sub(text, startPos)
-        startPos = nlPos and (nlPos + 1) or (len + 1)
-        wrapParagraph(lines, paragraph, limit, measureFn, maxPx)
+    local lines = {}
+    if strFind(text, "\n", 1, true) == nil then
+        wrapParagraph(lines, text, limit, measureFn, maxPx)
+    else
+        local startPos, len = 1, #text
+        while startPos <= len do
+            local nlPos = strFind(text, "\n", startPos, true)
+            local paragraph = nlPos and strSub(text, startPos, nlPos - 1) or strSub(text, startPos)
+            startPos = nlPos and (nlPos + 1) or (len + 1)
+            wrapParagraph(lines, paragraph, limit, measureFn, maxPx)
+        end
     end
     if #lines == 0 then lines[1] = "" end
     return lines
@@ -219,13 +246,18 @@ local function isWithinGroupWindow(startMin, startDate, curMin, curDate, windowM
     return true
 end
 
--- Builds Discord-style visual rows (date, new, header, body).
-function fmt.buildDisplayLines(tab, showTimestamps, maxChars, groupMinutes, measureFn, maxPx)
+-- Builds Discord-style visual rows (date, new, header, body) with per-message wrap caching.
+function fmt.buildDisplayLines(tab, showTimestamps, maxChars, groupMinutes, measureFn, maxPx, fontSize)
     local rows = {}
     if tab == nil or type(tab.messages) ~= "table" then return rows end
 
     local windowMins = tonumber(groupMinutes)
     if windowMins == nil or windowMins < 0 then windowMins = DEFAULT_GROUP_MINUTES end
+    local limit = math.max(10, tonumber(maxChars) or 45)
+    local usePx = (type(measureFn) == "function" and type(maxPx) == "number" and maxPx > 0)
+    local wrapKey = usePx
+        and ("px:" .. tostring(maxPx) .. ":" .. tostring(fontSize or 0) .. ":" .. tostring(limit))
+        or ("ch:" .. tostring(limit))
 
     local prevDir, prevDate, gStartMin, gStartDate, gStartTime = nil, nil, nil, nil, nil
     local newMarkerIdx = tonumber(tab.newMarkerIndex)
@@ -233,7 +265,12 @@ function fmt.buildDisplayLines(tab, showTimestamps, maxChars, groupMinutes, meas
     for idx, msg in ipairs(tab.messages) do
         local dir = msg.direction == "out" and "out" or "in"
         local rawTime = type(msg.time) == "string" and msg.time or ""
-        local curMin = parseTimeMinutes(rawTime)
+        local curMin = msg._timeMin
+        if curMin == nil and rawTime ~= "" then
+            curMin = parseTimeMinutes(rawTime) or false
+            msg._timeMin = curMin
+        end
+        local parsedMin = (curMin ~= false) and curMin or nil
         local curDate = (type(msg.date) == "string" and msg.date ~= "") and msg.date or nil
         local insertedDiv = false
 
@@ -247,8 +284,8 @@ function fmt.buildDisplayLines(tab, showTimestamps, maxChars, groupMinutes, meas
         end
 
         local needHeader = insertedDiv or (prevDir ~= dir)
-            or (curMin ~= nil and gStartMin ~= nil and not isWithinGroupWindow(gStartMin, gStartDate, curMin, curDate, windowMins))
-            or (curMin == nil and showTimestamps and rawTime ~= gStartTime)
+            or (parsedMin ~= nil and gStartMin ~= nil and not isWithinGroupWindow(gStartMin, gStartDate, parsedMin, curDate, windowMins))
+            or (parsedMin == nil and showTimestamps and rawTime ~= gStartTime)
 
         if needHeader then
             table.insert(rows, {
@@ -257,11 +294,22 @@ function fmt.buildDisplayLines(tab, showTimestamps, maxChars, groupMinutes, meas
                 time = showTimestamps and rawTime or "",
                 direction = dir,
             })
-            gStartMin, gStartDate, gStartTime = curMin, curDate, rawTime
+            gStartMin, gStartDate, gStartTime = parsedMin, curDate, rawTime
         end
 
-        for _, line in ipairs(fmt.wrapText(msg.text or "", maxChars, measureFn, maxPx)) do
-            table.insert(rows, { kind = "body", text = line, direction = dir, hasEmote = (string.find(line, "|g%d+;") ~= nil) })
+        local cached = (msg._wrapKey == wrapKey) and msg._wrapRows or nil
+        if cached == nil then
+            local wrapped = fmt.wrapText(msg.text or "", limit, measureFn, maxPx)
+            cached = {}
+            for i, line in ipairs(wrapped) do
+                local hasEmote = (string.find(line, "|g", 1, true) ~= nil) and (string.find(line, "|g%d+;") ~= nil)
+                cached[i] = { kind = "body", text = line, direction = dir, hasEmote = hasEmote }
+            end
+            msg._wrapKey = wrapKey
+            msg._wrapRows = cached
+        end
+        for i = 1, #cached do
+            table.insert(rows, cached[i])
         end
         prevDir = dir
         if curDate ~= nil then prevDate = curDate end

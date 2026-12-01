@@ -1,1 +1,8 @@
-.data/
+# Ignore personal persisted data while keeping .data/ and .data/avatars/ folders in releases
+.data/*
+!.data/.gitkeep
+!.data/avatars/
+.data/avatars/*
+!.data/avatars/.gitkeep
+settings.lua
+history.lua

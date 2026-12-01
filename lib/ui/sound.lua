@@ -27,12 +27,10 @@ function sound.play(soundKey)
         if type(key) == "string" and key ~= "" then
             local slot = getOrCreateSlot(idx)
             if slot ~= nil and slot.SetSounds ~= nil then
-                pcall(function()
-                    slot:SetSounds("")
-                    if slot:IsVisible() then slot:Show(false) end
-                    slot:SetSounds(key)
-                    slot:Show(true)
-                end)
+                slot:SetSounds("")
+                if slot:IsVisible() then slot:Show(false) end
+                slot:SetSounds(key)
+                slot:Show(true)
             end
         end
     end
@@ -40,11 +38,11 @@ end
 
 function sound.free()
     for idx, slot in pairs(slots) do
-        pcall(function()
+        if slot ~= nil then
             if slot.SetSounds then slot:SetSounds("") end
             slot:Show(false)
             api.Interface:Free(slot)
-        end)
+        end
         slots[idx] = nil
     end
 end

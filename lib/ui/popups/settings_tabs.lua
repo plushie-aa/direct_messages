@@ -1,7 +1,6 @@
 -- Settings metadata tables and per-tab widget builders.
 
 local themes = require("direct_messages/lib/core/themes")
-local colorPickerLib = require("direct_messages/lib/ui/popups/color_picker")
 local W = require("direct_messages/lib/ui/widgets")
 
 local M = {}
@@ -151,14 +150,15 @@ local function buildColorSwatches(self, sty)
     local SPAD, COL_W, COL2_X, INNER_W = M.SPAD, M.COL_W, M.COL2_X, M.INNER_W
     self:createDivider(sty, SPAD, 203, INNER_W)
     self:createHeaderLabel(sty, "dmSetSecClr", "COLORS", SPAD, 208, 200, 13, 10)
-    self.colorPicker = colorPickerLib.create()
 
     for idx, field in ipairs(M.COLOR_FIELDS) do
         local rIdx, cIdx = math.floor((idx - 1) / 2), (idx - 1) % 2
         local fKey, fLabel = field.key, field.label
         local btn = self:registerNeutralButton(W.createButton(sty, "dmSetClr_" .. fKey, "", cIdx == 0 and SPAD or COL2_X, 222 + rIdx * 21, COL_W, 18, nil, function()
+            local cp = self:getColorPicker()
+            if cp == nil then return end
             local cur = self.currentColors[fKey] or themes.PRESETS.default[fKey]
-            self.colorPicker:open(fKey, fLabel, cur, themes.PRESETS.default[fKey], self.window, function(colorKey, newRgb)
+            cp:open(fKey, fLabel, cur, themes.PRESETS.default[fKey], self.window, function(colorKey, newRgb)
                 if self.handlers.onSetColor then self.handlers.onSetColor(colorKey, newRgb) end
             end, function()
                 if self.handlers.onColorCommitted then self.handlers.onColorCommitted() end

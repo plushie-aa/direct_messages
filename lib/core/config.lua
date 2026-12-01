@@ -61,6 +61,17 @@ function config.normalizeKnownEmotes(list)
     return out
 end
 
+local function safeRead(path)
+    if not (api.File and api.File.Read) then return nil end
+    local ok, data = pcall(api.File.Read, api.File, path)
+    return ok and data or nil
+end
+
+local function safeWrite(path, data)
+    if data == nil or not (api.File and api.File.Write) then return false end
+    return pcall(api.File.Write, api.File, path, data)
+end
+
 function config.normalizeKnownImages(list)
     local out, seen = {}, {}
     avatarMeta = {}
@@ -71,8 +82,8 @@ function config.normalizeKnownImages(list)
             table.insert(out, norm)
         end
     end
-    local okIdx, idxList = pcall(function() return api.File:Read(AVATAR_INDEX_FILE) end)
-    if okIdx and type(idxList) == "table" then
+    local idxList = safeRead(AVATAR_INDEX_FILE)
+    if type(idxList) == "table" then
         for _, entry in ipairs(idxList) do
             if type(entry) == "table" and type(entry.file) == "string" then
                 addImg(entry.file)
@@ -96,12 +107,13 @@ function config.normalizeKnownImages(list)
 end
 
 function config.loadSettings()
-    local raw = api.File:Read(SETTINGS_FILE)
+    local raw = safeRead(SETTINGS_FILE)
     local merged = {}
     for k, v in pairs(DEFAULT_SETTINGS) do merged[k] = v end
     merged.colors = themes.copyPreset("default")
 
-    if type(raw) == "table" then
+    local existed = (type(raw) == "table")
+    if existed then
         for k, v in pairs(raw) do
             if k == "colors" and type(v) == "table" then
                 for ck, cv in pairs(v) do
@@ -120,20 +132,23 @@ function config.loadSettings()
     end
     merged.knownEmotes = config.normalizeKnownEmotes(merged.knownEmotes)
     merged.knownImages = config.normalizeKnownImages(merged.knownImages)
+    if not existed then
+        safeWrite(SETTINGS_FILE, merged)
+    end
     return merged
 end
 
 function config.saveSettings(settings)
-    if settings ~= nil then api.File:Write(SETTINGS_FILE, settings) end
+    if settings ~= nil then safeWrite(SETTINGS_FILE, settings) end
 end
 
 function config.readHistory()
-    local raw = api.File:Read(HISTORY_FILE)
+    local raw = safeRead(HISTORY_FILE)
     return type(raw) == "table" and raw or {}
 end
 
 function config.writeHistory(historyTable)
-    if type(historyTable) == "table" then api.File:Write(HISTORY_FILE, historyTable) end
+    if type(historyTable) == "table" then safeWrite(HISTORY_FILE, historyTable) end
 end
 
 function config.recordKnownEmotes(settings, text)
@@ -206,23 +221,23 @@ end
 
 function config.getPlayerUnitId()
     if api.Unit and api.Unit.GetUnitId then
-        local ok, id = pcall(api.Unit.GetUnitId, api.Unit, "player")
-        if ok and id ~= nil then return id end
+        local id = api.Unit:GetUnitId("player")
+        if id ~= nil then return id end
     end
     return nil
 end
 
 function config.getPlayerName()
+    if cachedCharName ~= nil and cachedCharName ~= "" then return cachedCharName end
     local unitId = config.getPlayerUnitId()
     if unitId ~= nil and api.Unit and api.Unit.GetUnitNameById then
-        local ok, name = pcall(api.Unit.GetUnitNameById, api.Unit, unitId)
-        if ok and type(name) == "string" and name ~= "" then cachedCharName = name; return name end
+        local name = api.Unit:GetUnitNameById(unitId)
+        if type(name) == "string" and name ~= "" then cachedCharName = name; return name end
     end
     if api.Unit and api.Unit.UnitName then
-        local ok, name = pcall(api.Unit.UnitName, api.Unit, "player")
-        if ok and type(name) == "string" and name ~= "" then cachedCharName = name; return name end
+        local name = api.Unit:UnitName("player")
+        if type(name) == "string" and name ~= "" then cachedCharName = name; return name end
     end
-    if cachedCharName ~= nil and cachedCharName ~= "" then return cachedCharName end
     return nil
 end
 
@@ -235,10 +250,10 @@ end
 
 function config.getDateTimeStrings()
     if api.Time and api.Time.GetLocalTime and api.Time.TimeToDate then
-        local okRaw, rawTime = pcall(api.Time.GetLocalTime, api.Time)
-        if okRaw and rawTime ~= nil then
-            local okDate, d = pcall(api.Time.TimeToDate, api.Time, rawTime)
-            if okDate and type(d) == "table" then
+        local rawTime = api.Time:GetLocalTime()
+        if rawTime ~= nil then
+            local d = api.Time:TimeToDate(rawTime)
+            if type(d) == "table" then
                 local hour = d.hour or d.hours or d.wHour or d.tm_hour
                 local minute = d.minute or d.min or d.minutes or d.wMinute or d.tm_min
                 local year = d.year or d.years or d.wYear or d.tm_year
@@ -257,9 +272,9 @@ function config.getDateTimeStrings()
         end
     end
     if os and os.date then
-        local okT, t = pcall(os.date, "%H:%M")
-        local okD, d = pcall(os.date, "%Y-%m-%d")
-        if okT and type(t) == "string" then return t, (okD and type(d) == "string") and d or nil end
+        local t = os.date("%H:%M")
+        local d = os.date("%Y-%m-%d")
+        if type(t) == "string" then return t, type(d) == "string" and d or nil end
     end
     return "", nil
 end

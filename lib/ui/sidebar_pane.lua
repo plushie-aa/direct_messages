@@ -79,6 +79,7 @@ local function buildRow(self, pane, i, onScroll)
         if mouseBtn == "RightButton" then self.cb.onOpenContextMenu(row.tabEntry)
         else self.cb.onHideContextMenu(); if self.cb.onSelectTab then self.cb.onSelectTab(row.tabKey) end end
     end)
+    row.isVisible = false
     row:Show(false)
     return row
 end
@@ -93,32 +94,68 @@ local function buildFooter(self, pane, w, h)
     self.statusLabel = W.createLabel(pane, "dmSidebarStatus", "", 28, h - FOOTER_H + 7, w - 34, 14, 9, W.TEXT_DIM_DARK, ALIGN.RIGHT)
 end
 
-local function renderRow(row, entry, rc, maxChars)
+local function renderRow(row, entry, rc, maxChars, themeVer)
     if entry == nil then
+        if not row.isVisible then return end
+        row.isVisible = false
+        row._rVer = nil
         row:Show(false); row.tabKey = nil; row.tabEntry = nil; row.isSelected = false
         W.setAvatarSlot(row.avatarSlot, nil)
         return
     end
-    row:Show(true)
     local unread, selected, online, pinned, muted = entry.unread or 0, entry.selected == true, entry.online == true, entry.pinned == true, entry.muted == true
-    local hasAvatar = (type(entry.avatar) == "string" and entry.avatar ~= "")
+    local divAfter = entry.hasDividerAfter == true
+    local cr, cg, cb = nil, nil, nil
+    if type(entry.color) == "table" and not muted then
+        cr, cg, cb = entry.color.r, entry.color.g, entry.color.b
+    end
     row.tabKey, row.tabEntry, row.isSelected = entry.key, entry, selected
+
+    if row.isVisible and row._rVer == themeVer and row._rMax == maxChars
+        and row._rKey == entry.key and row._rName == entry.name
+        and row._rUnread == unread and row._rSel == selected
+        and row._rOnline == online and row._rPin == pinned and row._rMute == muted
+        and row._rAv == entry.avatar and row._rDiv == divAfter
+        and row._rCr == cr and row._rCg == cg and row._rCb == cb then
+        return
+    end
+    row._rVer, row._rMax = themeVer, maxChars
+    row._rKey, row._rName = entry.key, entry.name
+    row._rUnread, row._rSel, row._rOnline, row._rPin, row._rMute = unread, selected, online, pinned, muted
+    row._rAv, row._rDiv = entry.avatar, divAfter
+    row._rCr, row._rCg, row._rCb = cr, cg, cb
+
+    if not row.isVisible then
+        row.isVisible = true
+        row:Show(true)
+    end
+    local hasAvatar = (type(entry.avatar) == "string" and entry.avatar ~= "")
 
     row.selectedBg:SetVisible(selected)
     row.unreadBg:SetVisible((not selected) and unread > 0 and (not muted))
-    row.sectionDivider:SetVisible(entry.hasDividerAfter == true)
+    row.sectionDivider:SetVisible(divAfter)
     W.setAvatarSlot(row.avatarSlot, entry.avatar)
 
-    W.reanchor(row.onlineDot, row, hasAvatar and 21 or 6, hasAvatar and 15 or 9)
+    if row.lastDotAv ~= hasAvatar then
+        row.lastDotAv = hasAvatar
+        W.reanchor(row.onlineDot, row, hasAvatar and 21 or 6, hasAvatar and 15 or 9)
+    end
     row.onlineDot:SetVisible(online)
 
     local nameX = hasAvatar and 28 or (online and 14 or 7)
-    W.reanchor(row.nameLabel, row, nameX, 2)
-    row.nameLabel:SetExtent(math.max(30, (row.rowWidth or 140) - nameX - 42), ROW_H - 4)
+    local nameW = math.max(30, (row.rowWidth or 140) - nameX - 42)
+    if row.lastNameX ~= nameX then
+        row.lastNameX = nameX
+        W.reanchor(row.nameLabel, row, nameX, 2)
+    end
+    if row.lastNameW ~= nameW then
+        row.lastNameW = nameW
+        row.nameLabel:SetExtent(nameW, ROW_H - 4)
+    end
 
     local selC, unreadC, accentC = rc.selected or { 0.92, 0.43, 0.72, 1 }, rc.unread or { 0.88, 0.25, 0.31, 1 }, rc.accent or { 0.90, 0.58, 0.98, 1 }
     local idleC, activeC, dimC = rc.tabIdle or W.TEXT_TAB_DARK, rc.tabActive or W.TEXT_WHITE, rc.dimSide or W.TEXT_DIM_DARK
-    local customC = (type(entry.color) == "table" and not muted) and W.rgbToUnit(entry.color, themes.PRESETS.default.incoming, 1) or nil
+    local customC = (cr ~= nil) and W.rgbToUnit(entry.color, themes.PRESETS.default.incoming, 1) or nil
 
     if selected then
         row.hoverBg:SetVisible(false); W.setDrawableColor(row.accentBar, selC); row.accentBar:SetVisible(true)
@@ -142,13 +179,17 @@ local function renderRow(row, entry, rc, maxChars)
     else
         row.badgeLabel:SetText("")
     end
-    row.closeButton:Show(true)
+    if not row.closeShown then
+        row.closeShown = true
+        row.closeButton:Show(true)
+    end
 end
 
 local Methods = {}
 
 function Methods:layout(sidebarW, bodyH)
     self.width, self.bodyH = sidebarW, bodyH
+    self.themeVer = (self.themeVer or 0) + 1
     self.visibleRows = W.clamp(math.floor((bodyH - SEARCH_H - FOOTER_H - 6) / ROW_H), 1, MAX_ROWS)
 
     local sRowW = sidebarW - INSET * 2
@@ -174,11 +215,13 @@ function Methods:layout(sidebarW, bodyH)
         W.reanchor(row.badgeLabel, row, math.max(20, sRowW - 42), 3)
         W.reanchor(row.closeButton, row, sRowW - 16, 3)
         row.rowWidth = sRowW
+        row.lastNameW = nil
     end
 end
 
 function Methods:applyTheme(rc, alpha, borderAlpha)
     self.lastColors = rc
+    self.themeVer = (self.themeVer or 0) + 1
     W.setEdgeBorderColor(self.pane._edges, W.BORDER_DARK, borderAlpha)
     W.setDrawableColor(self.pane._bg, rc.sidebarBg, alpha)
     local pureBlack = (rc.sidebarBg[1] < 0.01 and rc.sidebarBg[2] < 0.01 and rc.sidebarBg[3] < 0.01)
@@ -203,8 +246,10 @@ end
 
 function Methods:applyFontSize(sideFs)
     self.maxChars = math.max(5, math.floor(((self.width or 148) - INSET * 2 - 52) / (sideFs * 0.62)))
+    if self.lastFontSize == sideFs then return end
+    self.lastFontSize = sideFs
     for _, row in ipairs(self.rows) do
-        pcall(function() row.nameLabel.style:SetFontSize(sideFs) end)
+        if row.nameLabel.style then row.nameLabel.style:SetFontSize(sideFs) end
     end
 end
 
@@ -221,35 +266,45 @@ end
 
 function Methods:render(entries, rc)
     if entries ~= nil then self.entries = entries end
-    if rc ~= nil then self.lastColors = rc end
+    if rc ~= nil then
+        if rc ~= self.lastColors then self.themeVer = (self.themeVer or 0) + 1 end
+        self.lastColors = rc
+    end
     local list = self.entries or {}
     local vis = self.visibleRows or 11
     self.offset = W.clamp(self.offset or 0, 0, math.max(0, #list - vis))
 
-    self.emptyLabel:Show(#list == 0)
-    if #list == 0 then
+    local isEmpty = (#list == 0)
+    self.emptyLabel:Show(isEmpty)
+    if isEmpty then
         self.emptyLabel:SetText((self.searchQuery ~= "") and "No matching DMs." or "No whisper tabs yet.")
     end
-    local colors, maxChars = self.lastColors or {}, self.maxChars or 11
+    local colors, maxChars, themeVer = self.lastColors or {}, self.maxChars or 11, self.themeVer or 1
     for i, row in ipairs(self.rows) do
-        renderRow(row, (i <= vis) and list[self.offset + i] or nil, colors, maxChars)
+        renderRow(row, (i <= vis) and list[self.offset + i] or nil, colors, maxChars, themeVer)
     end
 end
 
 function Methods:updateUnread(count, unreadC)
     if self.statusLabel == nil then return end
-    self.statusLabel:SetText(count > 0 and (tostring(count) .. " unread") or "")
-    if count > 0 then W.setTextStyle(self.statusLabel, unreadC) end
+    if self._lastUnread ~= count then
+        self._lastUnread = count
+        self.statusLabel:SetText(count > 0 and (tostring(count) .. " unread") or "")
+    end
+    if count > 0 and self._lastUnreadC ~= unreadC then
+        self._lastUnreadC = unreadC
+        W.setTextStyle(self.statusLabel, unreadC)
+    end
 end
 
 function Methods:clearSearchFocus()
-    if self.searchEdit ~= nil then pcall(function() self.searchEdit:ClearFocus() end) end
+    if self.searchEdit ~= nil and self.searchEdit.ClearFocus then self.searchEdit:ClearFocus() end
 end
 
 function Methods:clearSearch()
     if self.searchEdit ~= nil then
-        pcall(function() self.searchEdit:SetText("") end)
-        pcall(function() self.searchEdit:ClearFocus() end)
+        if self.searchEdit.SetText then self.searchEdit:SetText("") end
+        if self.searchEdit.ClearFocus then self.searchEdit:ClearFocus() end
     end
     if self.searchQuery ~= "" then
         self.searchQuery = ""
@@ -259,10 +314,13 @@ function Methods:clearSearch()
     end
 end
 
-function Methods:pollSearch()
-    if self.searchEdit == nil then return end
-    local okQ, q = pcall(function() return self.searchEdit:GetText() end)
-    if okQ and type(q) == "string" and q ~= self.searchQuery then
+function Methods:pollSearch(dt)
+    if self.searchEdit == nil or self.searchEdit.GetText == nil then return end
+    self.searchPollAcc = (self.searchPollAcc or 0) + (tonumber(dt) or 16)
+    if self.searchPollAcc < 60 then return end
+    self.searchPollAcc = 0
+    local q = self.searchEdit:GetText()
+    if type(q) == "string" and q ~= self.searchQuery then
         self.searchQuery = q
         self.searchPlaceholder:Show(q == "")
         self.searchClearBtn:Show(q ~= "")

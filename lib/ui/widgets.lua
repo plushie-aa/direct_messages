@@ -12,6 +12,7 @@ W.avatarMeta      = {}
 function W.setAvatarMeta(meta)
     W.avatarMeta = type(meta) == "table" and meta or {}
 end
+
 W.BORDER_DARK     = { 0.00, 0.00, 0.00, 0.96 }
 W.BORDER_SUBTLE   = { 0.16, 0.17, 0.21, 0.90 }
 W.TONE_BTN        = { 0.14, 0.14, 0.16, 0.95 }
@@ -47,14 +48,11 @@ function W.clamp(v, lo, hi)
 end
 
 function W.uiScale()
-    local s = 1
-    pcall(function()
-        if api.Interface and api.Interface.GetUIScale then
-            local v = tonumber(api.Interface:GetUIScale())
-            if v and v > 0 then s = v end
-        end
-    end)
-    return s
+    if api.Interface and api.Interface.GetUIScale then
+        local v = tonumber(api.Interface:GetUIScale())
+        if v and v > 0 then return v end
+    end
+    return 1
 end
 
 function W.rgbToUnit(rgb, fallback, alpha)
@@ -84,20 +82,19 @@ end
 
 function W.setMouseEnabled(widget, on)
     if widget == nil then return end
-    pcall(function() widget:Clickable(on) end)
-    pcall(function() widget:EnablePick(on) end)
+    if widget.Clickable then widget:Clickable(on) end
+    if widget.EnablePick then widget:EnablePick(on) end
 end
 
 function W.registerClicks(btn, includeRight)
-    pcall(function() btn:RegisterForClicks("LeftButton") end)
-    if includeRight then
-        pcall(function() btn:RegisterForClicks("RightButton") end)
-    end
+    if btn == nil or btn.RegisterForClicks == nil then return end
+    btn:RegisterForClicks("LeftButton")
+    if includeRight then btn:RegisterForClicks("RightButton") end
 end
 
 function W.enableDrag(widget, onStart, onStop)
-    pcall(function() widget:EnableDrag(true) end)
-    pcall(function() widget:RegisterForDrag("LeftButton") end)
+    if widget.EnableDrag then widget:EnableDrag(true) end
+    if widget.RegisterForDrag then widget:RegisterForDrag("LeftButton") end
     if onStart then widget:SetHandler("OnDragStart", onStart) end
     if onStop then
         widget:SetHandler("OnDragStop", onStop)
@@ -129,25 +126,19 @@ function W.setDrawableColor(d, c, alphaScale)
 end
 
 function W.setTextStyle(widget, color, shadow)
-    if widget == nil then return end
-    pcall(function()
-        if color ~= nil then
-            widget.style:SetColor(color[1], color[2], color[3], color[4] or 1)
-        end
-        if shadow ~= nil then
-            widget.style:SetShadow(shadow == true)
-        end
-    end)
+    if widget == nil or widget.style == nil then return end
+    if color ~= nil then
+        widget.style:SetColor(color[1], color[2], color[3], color[4] or 1)
+    end
+    if shadow ~= nil then
+        widget.style:SetShadow(shadow == true)
+    end
 end
 
 function W.setEditTextColor(edit, color, shadow)
     W.setTextStyle(edit, color, shadow)
-    if edit ~= nil and color ~= nil then
-        pcall(function()
-            if edit.SetCursorColor then
-                edit:SetCursorColor(color[1], color[2], color[3], 1)
-            end
-        end)
+    if edit ~= nil and color ~= nil and edit.SetCursorColor then
+        edit:SetCursorColor(color[1], color[2], color[3], 1)
     end
 end
 
@@ -167,26 +158,25 @@ function W.createRect(parent, x, y, w, h, color, layer, point)
 end
 
 function W.getWidgetPos(w)
-    if w == nil then return nil end
-    local ok, x, y = pcall(function() return w:GetOffset() end)
-    if ok and type(x) == "number" and type(y) == "number" then
+    if w == nil or w.GetOffset == nil then return nil end
+    local x, y = w:GetOffset()
+    if type(x) == "number" and type(y) == "number" then
         return { x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
     end
     return nil
 end
 
 function W.getMouseFractionX(win, trackX, trackW)
-    if win == nil then return nil end
-    local ok, mx = pcall(function() return api.Input:GetMousePos() end)
-    local wx
-    pcall(function() wx = win:GetEffectiveOffset() end)
-    if not tonumber(wx) then pcall(function() wx = win:GetOffset() end) end
-    if not ok or not tonumber(mx) or not tonumber(wx) then return nil end
+    if win == nil or not (api.Input and api.Input.GetMousePos) then return nil end
+    local mx = api.Input:GetMousePos()
+    local wx = win.GetEffectiveOffset and win:GetEffectiveOffset() or nil
+    if not tonumber(wx) and win.GetOffset then wx = win:GetOffset() end
+    if not tonumber(mx) or not tonumber(wx) then return nil end
     local scale = 1
-    pcall(function()
+    if win.GetOffset then
         local ox = win:GetOffset()
         if tonumber(ox) and ox > 1 then scale = tonumber(wx) / tonumber(ox) end
-    end)
+    end
     return W.clamp((tonumber(mx) - (tonumber(wx) + trackX * scale)) / (trackW * scale), 0, 1)
 end
 
@@ -194,17 +184,17 @@ function W.anchorBeside(win, anchorWidget, winW, gap)
     if win == nil or anchorWidget == nil then return end
     local g = gap or 8
     local flipLeft = false
-    pcall(function()
+    if anchorWidget.GetOffset and anchorWidget.GetWidth and api.Interface and api.Interface.GetScreenWidth then
         local ax = anchorWidget:GetOffset()
         local aw = anchorWidget:GetWidth()
-        local sw = api.Interface and api.Interface.GetScreenWidth and api.Interface:GetScreenWidth()
+        local sw = api.Interface:GetScreenWidth()
         local scale = W.uiScale()
         if tonumber(ax) and tonumber(aw) and tonumber(sw) and scale > 0 then
             if (ax + aw + g + winW) > (sw / scale) and (ax - g - winW) >= 0 then
                 flipLeft = true
             end
         end
-    end)
+    end
     win:RemoveAllAnchors()
     if flipLeft then
         win:AddAnchor("TOPRIGHT", anchorWidget, "TOPLEFT", -g, 0)
@@ -258,16 +248,17 @@ end
 
 function W.showTooltip(widget, text)
     if widget == nil or type(text) ~= "string" or text == "" then return end
-    pcall(function()
-        local x, y = widget:GetEffectiveOffset()
-        if tonumber(x) and tonumber(y) then
-            api.Interface:SetTooltipOnPos(text, widget, x + (widget:GetWidth() or 0) + 6, y)
-        end
-    end)
+    if not (api.Interface and api.Interface.SetTooltipOnPos and widget.GetEffectiveOffset) then return end
+    local x, y = widget:GetEffectiveOffset()
+    if tonumber(x) and tonumber(y) then
+        api.Interface:SetTooltipOnPos(text, widget, x + (widget:GetWidth() or 0) + 6, y)
+    end
 end
 
 function W.clearTooltip(widget)
-    pcall(function() api.Interface:SetTooltipOnPos("", widget, 0, 0) end)
+    if widget ~= nil and api.Interface and api.Interface.SetTooltipOnPos then
+        api.Interface:SetTooltipOnPos("", widget, 0, 0)
+    end
 end
 
 function W.createLabel(parent, id, text, x, y, w, h, size, color, align, tooltip)
@@ -275,11 +266,11 @@ function W.createLabel(parent, id, text, x, y, w, h, size, color, align, tooltip
     l:SetExtent(w, h)
     if x ~= nil and y ~= nil then l:AddAnchor("TOPLEFT", parent, x, y) end
     l:SetText(text or "")
-    pcall(function()
+    if l.style ~= nil then
         l.style:SetFontSize(size or 10)
         l.style:SetAlign(align or ALIGN.LEFT)
         l.style:SetShadow(true)
-    end)
+    end
     W.setTextStyle(l, color or W.TEXT_WHITE, true)
     if tooltip then
         l:SetHandler("OnEnter", function() W.showTooltip(l, tooltip) end)
@@ -295,11 +286,11 @@ function W.createTextbox(parent, id, text, x, y, w, h, size, color, align)
     local tb = parent:CreateChildWidget("textbox", id, 0, true)
     tb:SetExtent(w, h)
     if x ~= nil and y ~= nil then tb:AddAnchor("TOPLEFT", parent, x, y) end
-    pcall(function()
+    if tb.style ~= nil then
         tb.style:SetFontSize(size or 11)
         tb.style:SetAlign(align or ALIGN.LEFT)
         tb.style:SetShadow(true)
-    end)
+    end
     W.setTextStyle(tb, color or W.TEXT_BODY_DARK, true)
     W.setMouseEnabled(tb, false)
     tb:SetText(text or "")
@@ -385,19 +376,17 @@ function W.createPopupFrame(opts)
 end
 
 local function stripEditSkin(edit)
-    pcall(function()
-        if edit.bg ~= nil then
-            edit.bg:SetVisible(false)
-            if edit.bg.SetColor then edit.bg:SetColor(0, 0, 0, 0) end
-        end
-        if edit.background ~= nil then
-            edit.background:SetVisible(false)
-            if edit.background.SetColor then edit.background:SetColor(0, 0, 0, 0) end
-        end
-        if edit.bg == nil and edit.background == nil and edit.RemoveAllDrawables ~= nil then
-            edit:RemoveAllDrawables()
-        end
-    end)
+    if edit.bg ~= nil then
+        edit.bg:SetVisible(false)
+        if edit.bg.SetColor then edit.bg:SetColor(0, 0, 0, 0) end
+    end
+    if edit.background ~= nil then
+        edit.background:SetVisible(false)
+        if edit.background.SetColor then edit.background:SetColor(0, 0, 0, 0) end
+    end
+    if edit.bg == nil and edit.background == nil and edit.RemoveAllDrawables ~= nil then
+        edit:RemoveAllDrawables()
+    end
 end
 
 function W.createEdit(parent, id, x, y, w, h, fontSize, maxLen, align, onEscape)
@@ -408,43 +397,46 @@ function W.createEdit(parent, id, x, y, w, h, fontSize, maxLen, align, onEscape)
 
     local function strip() stripEditSkin(edit) end
     strip()
-    pcall(function() edit:SetHandler("OnFocusIn", strip) end)
-    pcall(function() edit:SetHandler("OnFocusOut", strip) end)
-    pcall(function() edit:SetHandler("OnEnter", strip) end)
-    if onEscape then pcall(function() edit:SetHandler("OnEscapePressed", onEscape) end) end
-    pcall(function() edit:SetInset(3, 0, 2, 0) end)
-    pcall(function()
+    if edit.SetHandler then
+        edit:SetHandler("OnFocusIn", strip)
+        edit:SetHandler("OnFocusOut", strip)
+        edit:SetHandler("OnEnter", strip)
+        if onEscape then edit:SetHandler("OnEscapePressed", onEscape) end
+    end
+    if edit.SetInset then edit:SetInset(3, 0, 2, 0) end
+    if edit.style ~= nil then
         edit.style:SetAlign(align or ALIGN.LEFT)
         edit.style:SetFontSize(fontSize or 10)
         edit.style:SetColor(1, 1, 1, 1)
-        if edit.SetCursorColor then edit:SetCursorColor(1, 1, 1, 1) end
-    end)
+    end
+    if edit.SetCursorColor then edit:SetCursorColor(1, 1, 1, 1) end
     edit:Show(true)
     return edit
 end
 
 function W.createEmoteWidget(parent, id, x, y, w, h, size, color, align, maxLines, lineSpace)
-    local ok, msg = pcall(function() return api.Interface:CreateWidget("message", id, parent) end)
+    local ok, msg = pcall(api.Interface.CreateWidget, api.Interface, "message", id, parent)
     if not ok or msg == nil then
-        local ok2, msg2 = pcall(function() return parent:CreateChildWidget("message", id, 0, true) end)
+        if parent.CreateChildWidget == nil then return nil end
+        local ok2, msg2 = pcall(parent.CreateChildWidget, parent, "message", id, 0, true)
         if not ok2 or msg2 == nil then return nil end
         msg = msg2
     end
     msg:SetExtent(w, h)
     msg:AddAnchor("TOPLEFT", parent, x, y)
     local col = color or W.TEXT_WHITE
-    pcall(function()
+    if msg.style ~= nil then
         msg.style:SetFontSize(size or 11)
         msg.style:SetAlign(align or ALIGN.LEFT)
         msg.style:SetShadow(align == nil or align == ALIGN.LEFT)
         msg.style:SetColor(col[1], col[2], col[3], col[4] or 1)
-    end)
-    pcall(function() msg:SetMaxLines(maxLines or 2) end)
-    pcall(function() msg:SetLineSpace(lineSpace or 0) end)
-    pcall(function() msg:ChangeSortOrder(false) end)
-    pcall(function() msg:SetTimeVisible(86400) end)
-    pcall(function() msg:SetFadeDuration(0) end)
-    pcall(function() msg:EnableFade(false) end)
+    end
+    if msg.SetMaxLines then msg:SetMaxLines(maxLines or 2) end
+    if msg.SetLineSpace then msg:SetLineSpace(lineSpace or 0) end
+    if msg.ChangeSortOrder then msg:ChangeSortOrder(false) end
+    if msg.SetTimeVisible then msg:SetTimeVisible(86400) end
+    if msg.SetFadeDuration then msg:SetFadeDuration(0) end
+    if msg.EnableFade then msg:EnableFade(false) end
     W.setMouseEnabled(msg, false)
     msg:Show(false)
     return msg
@@ -457,28 +449,33 @@ function W.setEmoteTag(widget, tag, lastTag)
         return nil
     end
     if lastTag ~= tag then
-        pcall(function() widget:Clear() end)
-        pcall(function() widget:SetTimeVisible(86400) end)
-        if not pcall(function() widget:AddMessage(tag) end) then
-            widget:Show(false)
-            return nil
-        end
+        widget:Clear()
+        if widget.SetTimeVisible then widget:SetTimeVisible(86400) end
+        widget:AddMessage(tag)
     end
     widget:Show(true)
     return tag
 end
 
+function W.setEmoteLine(widget, text, cacheKey, lastKey)
+    if widget == nil then return nil, false end
+    if lastKey ~= cacheKey then
+        widget:Clear()
+        if widget.SetTimeVisible then widget:SetTimeVisible(86400) end
+        widget:AddMessage(text)
+    end
+    return cacheKey, true
+end
+
 function W.setEmoteLines(widget, lines, cacheKey, lastKey)
     if widget == nil then return nil, false end
-    local ok = true
     if lastKey ~= cacheKey then
-        pcall(function() widget:Clear() end)
-        pcall(function() widget:SetTimeVisible(86400) end)
+        widget:Clear()
+        if widget.SetTimeVisible then widget:SetTimeVisible(86400) end
         for _, ln in ipairs(lines) do
-            if not pcall(function() widget:AddMessage(ln) end) then ok = false end
+            widget:AddMessage(ln)
         end
     end
-    if not ok then return nil, false end
     return cacheKey, true
 end
 
@@ -499,7 +496,7 @@ function W.createAvatarSlot(parent, id, opts)
         W.fillDrawable(imgBox:CreateColorDrawable(0, 0, 0, 0.90, "background"), imgBox, 0)
     end
     local imgDrawable = imgBox:CreateImageDrawable("Textures/Defaults/White.dds", "artwork")
-    pcall(function() imgDrawable:SetSRGB(false) end)
+    if imgDrawable.SetSRGB then imgDrawable:SetSRGB(false) end
     W.fillDrawable(imgDrawable, imgBox, inset)
     imgBox:Show(false)
 
@@ -511,16 +508,25 @@ end
 
 function W.reanchorAvatarSlot(slot, parent, emoteX, emoteY, imgX, imgY)
     if slot == nil then return end
-    if slot.emote ~= nil then W.reanchor(slot.emote, parent, emoteX, emoteY) end
-    if slot.imgBox ~= nil then W.reanchor(slot.imgBox, parent, imgX, imgY) end
+    if slot.emote ~= nil and (slot._ex ~= emoteX or slot._ey ~= emoteY) then
+        slot._ex, slot._ey = emoteX, emoteY
+        W.reanchor(slot.emote, parent, emoteX, emoteY)
+    end
+    if slot.imgBox ~= nil and (slot._ix ~= imgX or slot._iy ~= imgY) then
+        slot._ix, slot._iy = imgX, imgY
+        W.reanchor(slot.imgBox, parent, imgX, imgY)
+    end
 end
 
 function W.resizeAvatarSlot(slot, avBox, avFontSize, imgSize, resetEmote)
     if slot == nil then return end
     if slot.emote ~= nil then
         slot.emote:SetExtent(avBox, avBox)
-        pcall(function() slot.emote.style:SetFontSize(avFontSize) end)
-        if resetEmote then slot.lastEmote = nil end
+        if slot.emote.style ~= nil then slot.emote.style:SetFontSize(avFontSize) end
+        if resetEmote then
+            slot.lastEmote = nil
+            slot.lastValue = nil
+        end
     end
     if slot.imgBox ~= nil and imgSize then
         slot.imgBox:SetExtent(imgSize, imgSize)
@@ -530,11 +536,13 @@ end
 function W.setAvatarSlot(slot, value)
     if slot == nil then return end
     if type(value) ~= "string" or value == "" then
+        if slot.lastValue == nil then return end
         if slot.emote ~= nil then slot.emote:Show(false) end
         if slot.imgBox ~= nil then slot.imgBox:Show(false) end
         slot.lastValue = nil
         return
     end
+    if slot.lastValue == value then return end
     if value:match("^|g%d+;$") then
         if slot.imgBox ~= nil then slot.imgBox:Show(false) end
         slot.lastEmote = W.setEmoteTag(slot.emote, value, slot.lastEmote)
@@ -548,21 +556,19 @@ function W.setAvatarSlot(slot, value)
             local meta = W.avatarMeta and W.avatarMeta[filename] or nil
             local useCache = (meta ~= nil and type(meta.cache) == "string" and not meta.cache:find("[/\\]") and not meta.cache:find("%.%.", 1, true))
             local path = useCache and (W.AVATAR_DIR .. ".cache/" .. meta.cache) or (W.AVATAR_DIR .. filename)
-            local ok = pcall(function()
-                slot.imgDrawable:SetTgaTexture(path)
-                if meta ~= nil and type(meta.w) == "number" and type(meta.h) == "number" and meta.w > 0 and meta.h > 0 then
-                    slot.imgDrawable:SetCoords(0, 0, meta.w, meta.h)
-                elseif slot.imgDrawable.GetTextureSize then
-                    local tw, th = slot.imgDrawable:GetTextureSize()
-                    if type(tw) == "number" and type(th) == "number" and tw > 0 and th > 0 then
-                        slot.imgDrawable:SetCoords(0, 0, tw, th)
-                    end
-                end
-            end)
+            local ok = pcall(slot.imgDrawable.SetTgaTexture, slot.imgDrawable, path)
             if not ok then
                 slot.imgBox:Show(false)
                 slot.lastValue = nil
                 return
+            end
+            if meta ~= nil and type(meta.w) == "number" and type(meta.h) == "number" and meta.w > 0 and meta.h > 0 then
+                slot.imgDrawable:SetCoords(0, 0, meta.w, meta.h)
+            elseif slot.imgDrawable.GetTextureSize then
+                local tw, th = slot.imgDrawable:GetTextureSize()
+                if type(tw) == "number" and type(th) == "number" and tw > 0 and th > 0 then
+                    slot.imgDrawable:SetCoords(0, 0, tw, th)
+                end
             end
             slot.lastImage = filename
         end
@@ -617,7 +623,7 @@ end
 function W.showPopupAtMouse(menu)
     if menu == nil then return end
     local mx, my
-    pcall(function() mx, my = api.Input:GetMousePos() end)
+    if api.Input and api.Input.GetMousePos then mx, my = api.Input:GetMousePos() end
     local scale = W.uiScale()
     if tonumber(mx) and tonumber(my) then
         W.reanchor(menu, "UIParent", math.floor(mx / scale), math.floor(my / scale))
@@ -625,7 +631,7 @@ function W.showPopupAtMouse(menu)
         W.reanchor(menu, "UIParent", 0, 0, "CENTER")
     end
     menu:Show(true)
-    pcall(function() menu:Raise(3) end)
+    if menu.Raise then menu:Raise(3) end
 end
 
 return W
