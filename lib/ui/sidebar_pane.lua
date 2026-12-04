@@ -1,6 +1,7 @@
 -- Sidebar conversation list, search box, unread badges, and footer controls.
 
 local api = require("api")
+local localMarks = require("direct_messages/lib/core/local_marks")
 local themes = require("direct_messages/lib/core/themes")
 local W = require("direct_messages/lib/ui/widgets")
 
@@ -129,7 +130,7 @@ local function renderRow(row, entry, rc, maxChars, themeVer)
         row.isVisible = true
         row:Show(true)
     end
-    local hasAvatar = (type(entry.avatar) == "string" and entry.avatar ~= "")
+    local hasAvatar = W.isRenderableAvatar(entry.avatar)
 
     row.selectedBg:SetVisible(selected)
     row.unreadBg:SetVisible((not selected) and unread > 0 and (not muted))
@@ -265,6 +266,11 @@ function Methods:applyPalette(p, settingsOpen)
 end
 
 function Methods:render(entries, rc)
+    local markRev = localMarks.getRevision()
+    if self._lastMarkRev ~= markRev then
+        self._lastMarkRev = markRev
+        self.themeVer = (self.themeVer or 0) + 1
+    end
     if entries ~= nil then self.entries = entries end
     if rc ~= nil then
         if rc ~= self.lastColors then self.themeVer = (self.themeVer or 0) + 1 end

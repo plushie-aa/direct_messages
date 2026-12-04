@@ -86,9 +86,12 @@ end
 function fmt.getImageAvatarFilename(val)
     if type(val) ~= "string" then return nil end
     local name = val:match("^img:(.+)$")
-    if name == nil or name:find("[/\\]") or name:find("%.%.", 1, true) then return nil end
+    if name == nil or name:find("[/\\]") or name:find("%.%.", 1, true) or name:find("[%c\"']") then return nil end
+    if name:match("^%s") or name:match("%s$") then return nil end
     local lower = name:lower()
-    if not (lower:match("^[%w%._%-]+%.png$") or lower:match("^[%w%._%-]+%.jpe?g$") or lower:match("^[%w%._%-]+%.tga$") or lower:match("^[%w%._%-]+%.dds$")) then
+    if not (lower:match("^[%w%._%-%s%(%)]+%.png$") or lower:match("^[%w%._%-%s%(%)]+%.jpe?g$")
+        or lower:match("^[%w%._%-%s%(%)]+%.bmp$") or lower:match("^[%w%._%-%s%(%)]+%.tga$")
+        or lower:match("^[%w%._%-%s%(%)]+%.dds$")) then
         return nil
     end
     return name
@@ -98,8 +101,17 @@ function fmt.isImageAvatar(val)
     return fmt.getImageAvatarFilename(val) ~= nil
 end
 
+function fmt.getMarkAvatarId(val)
+    if type(val) ~= "string" then return nil end
+    return val:match("^mark:([%w_%-]+)$")
+end
+
+function fmt.isMarkAvatar(val)
+    return fmt.getMarkAvatarId(val) ~= nil
+end
+
 function fmt.isValidAvatar(val)
-    return fmt.isEmoteAvatar(val) or fmt.isImageAvatar(val)
+    return fmt.isEmoteAvatar(val) or fmt.isImageAvatar(val) or fmt.isMarkAvatar(val)
 end
 
 function fmt.normalizeImageAvatar(input)

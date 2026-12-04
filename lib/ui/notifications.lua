@@ -63,7 +63,7 @@ local function computeCardMetrics(card, s)
     local nw = W.clamp(tonumber(s.notifyWidth) or DEFAULT_W, 200, 400)
     local nfs = W.clamp(tonumber(s.notifyFontSize) or 11, 10, 18)
     local msgFs = math.max(10, nfs - 1)
-    local hasAvatar = (type(card.senderAvatar) == "string" and card.senderAvatar ~= "")
+    local hasAvatar = W.isRenderableAvatar(card.senderAvatar)
     local lineH = math.max(15, math.floor(msgFs * 1.40 + 0.5))
     local msgW = nw - 20
     return {

@@ -1,5 +1,6 @@
 local api = require("api")
 local config = require("direct_messages/lib/core/config")
+local localMarks = require("direct_messages/lib/core/local_marks")
 local storeLib = require("direct_messages/lib/core/store")
 local controller = require("direct_messages/lib/core/controller")
 local uiLib = require("direct_messages/lib/ui/ui")
@@ -28,6 +29,8 @@ local settingsSaveTimerMs, historySaveTimerMs = 0, 0
 local onlineFriends, searchQuery = {}, ""
 local cachedDisplayTab, cachedDisplayVersion, cachedDisplayKey, cachedDisplayLines = nil, nil, nil, nil
 
+local ensureStore
+
 local function flushSettings()
     if settings == nil then return end
     settingsDirty = false
@@ -42,6 +45,10 @@ local function flushHistory()
     end
     local charName = config.getPlayerName()
     if charName == nil then return end
+    if not historyLoaded then
+        ensureStore()
+        if not historyLoaded then return end
+    end
     if type(savedHistoryAll) ~= "table" then savedHistoryAll = config.readHistory() end
     savedHistoryAll[charName] = dmStore:serialize()
     config.writeHistory(savedHistoryAll)
@@ -98,7 +105,7 @@ local function forgetImage(imgVal)
     return true
 end
 
-local function ensureStore()
+ensureStore = function()
     local charName = config.getPlayerName()
     if dmStore == nil then
         local savedForChar = nil
@@ -114,8 +121,13 @@ local function ensureStore()
         savedHistoryAll = config.readHistory()
         historyLoaded = true
         local savedForChar = savedHistoryAll[charName]
-        if type(savedForChar) == "table" and #(dmStore:getOrderedTabs()) == 0 then
-            dmStore = storeLib.new(savedForChar, { maxMessages = settings.maxMessages, maxTabs = settings.maxTabs })
+        if type(savedForChar) == "table" then
+            local opts = { maxMessages = settings.maxMessages, maxTabs = settings.maxTabs }
+            if #(dmStore:getOrderedTabs()) == 0 then
+                dmStore = storeLib.new(savedForChar, opts)
+            else
+                dmStore = storeLib.merge(savedForChar, dmStore, opts)
+            end
             if config.harvestHistoryEmotes(settings, dmStore) then saveSettings() end
         end
     end
@@ -154,8 +166,7 @@ local function refreshUI()
     local activeTab = s:getActiveTab()
     local displayLines = {}
     if activeTab ~= nil then
-        local hasAnyAvatar = (type(activeTab.avatar) == "string" and activeTab.avatar ~= "")
-            or (type(settings.selfAvatar) == "string" and settings.selfAvatar ~= "")
+        local hasAnyAvatar = W.isRenderableAvatar(activeTab.avatar) or W.isRenderableAvatar(settings.selfAvatar)
         local bodyW = uiLib.getBodyWidth(settings.winWidth, settings.sidebarWidth, settings.fontSize, hasAnyAvatar)
         local maxPx = math.max(60, bodyW - 6)
         local charsPerLine = uiLib.getCharsPerLine(settings.winWidth, settings.sidebarWidth, settings.fontSize, hasAnyAvatar)
@@ -435,6 +446,7 @@ local function OnLoad()
 
     settings = config.loadSettings()
     W.setAvatarMeta(config.getAvatarMeta())
+    localMarks.load()
     dmUI = uiLib.create(uiHandlers, settings)
     ensureStore()
     if config.harvestHistoryEmotes(settings, dmStore) then saveSettings() end
@@ -454,12 +466,10 @@ local function OnUnload()
     api.On("UPDATE", function() return end)
     if eventsWindow ~= nil then api.Interface:Free(eventsWindow); eventsWindow = nil end
     if dmUI ~= nil then
-        local pos = dmUI:getWindowPosition()
-        if pos ~= nil and settings ~= nil then settings.windowPos = pos end
         dmUI:free(); dmUI = nil
     end
-    flushHistory()
-    flushSettings()
+    if historyDirty then flushHistory() end
+    if settingsDirty then flushSettings() end
     config.resetPlayerCache()
     dmStore, historyLoaded, savedHistoryAll = nil, false, nil
     onlineFriends, inCombat, confirmingClearAll = {}, false, false

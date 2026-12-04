@@ -1,6 +1,7 @@
--- Avatar picker popup supporting built-in |g<id>; chat emotes and custom .data/avatars/ images.
+-- Avatar picker popup supporting |g<id>; emotes, .data/avatars/ images, and optional Local_Marks.
 
 local api = require("api")
+local localMarks = require("direct_messages/lib/core/local_marks")
 local storeLib = require("direct_messages/lib/core/store")
 local W = require("direct_messages/lib/ui/widgets")
 
@@ -22,6 +23,10 @@ local function formatEditValue(val)
     if type(val) ~= "string" then return "" end
     local num = val:match("^|g(%d+);$")
     if num ~= nil then return num end
+    if storeLib.isMarkAvatar(val) then
+        if not localMarks.isAvailable() then return "" end
+        return localMarks.getLabel(val) or storeLib.getMarkAvatarId(val) or ""
+    end
     return storeLib.getImageAvatarFilename(val) or ""
 end
 
@@ -30,17 +35,20 @@ local function buildTopControls(self, win)
     self.previewBg = W.createRect(win, 13, 31, 28, 28, { 0.10, 0.10, 0.12, 0.96 })
     self.previewSlot = W.createAvatarSlot(win, "dmAvPrev", {
         emoteX = 13, emoteY = 28, emoteW = 28, emoteH = 22, emoteSize = 11, emoteAlign = ALIGN.CENTER,
-        imgX = 13, imgY = 31, imgSize = 28, bordered = false,
+        imgX = 13, imgY = 31, imgSize = 28, markX = 12, markY = 30, markSize = 30, bordered = false,
     })
     self.previewEmpty = W.createLabel(win, "dmAvPrevEmpty", "-", 13, 36, 28, 18, 11, W.TEXT_MUTED_DARK, ALIGN.CENTER)
 
-    local tabW = math.floor((POP_W - 64) / 2)
-    self.tabEmotesBtn = W.createButton(win, "dmAvTabEmotes", "Emotes", 48, 33, tabW, 24, nil, function()
+    self.tabEmotesBtn = W.createButton(win, "dmAvTabEmotes", "Emotes", 48, 33, 106, 24, nil, function()
         self:setMode("emotes")
     end, 10, nil, "Pick a built-in AA Classic chat emote.")
-    self.tabImagesBtn = W.createButton(win, "dmAvTabImages", "Images", 52 + tabW, 33, POP_W - 64 - tabW, 24, nil, function()
+    self.tabImagesBtn = W.createButton(win, "dmAvTabImages", "Images", 158, 33, 106, 24, nil, function()
         self:setMode("images")
-    end, 10, nil, "Use a custom .png, .jpg, or .tga image from .data/avatars/.")
+    end, 10, nil, "Use a custom .png, .jpg, .bmp, or .tga image from .data/avatars/.")
+    self.tabMarksBtn = W.createButton(win, "dmAvTabMarks", "Marks", 194, 33, 70, 24, nil, function()
+        self:setMode("marks")
+    end, 10, nil, "Use a drawn or built-in mark from the Local_Marks addon.")
+    self.tabMarksBtn:Show(false)
 
     self.captureBtn = W.createButton(win, "dmAvCapture", "Capture Next Chat Emote", 12, 64, POP_W - 24, 22, nil, function()
         self.capturing = not self.capturing
@@ -77,7 +85,12 @@ local function buildAvatarGrid(self, win)
         cell:SetHandler("OnEnter", function()
             W.setDrawableColor(cell._fill, cell._hoverTone)
             local fname = storeLib.getImageAvatarFilename(cell._val)
-            if fname ~= nil then W.showTooltip(cell, fname .. " (right-click to remove)") end
+            if fname ~= nil then
+                W.showTooltip(cell, fname .. " (right-click to remove)")
+            else
+                local mLabel = localMarks.getLabel(cell._val)
+                if mLabel ~= nil then W.showTooltip(cell, mLabel) end
+            end
         end)
         cell:SetHandler("OnLeave", function()
             W.setDrawableColor(cell._fill, cell._tone)
@@ -85,7 +98,7 @@ local function buildAvatarGrid(self, win)
         end)
         cell._slot = W.createAvatarSlot(cell, "dmAvCellAv" .. idx, {
             emoteX = 2, emoteY = -2, emoteW = cellW - 4, emoteH = 22, emoteSize = 11, emoteAlign = ALIGN.CENTER,
-            imgX = 6, imgY = 3, imgSize = 26,
+            imgX = 6, imgY = 3, imgSize = 26, markX = 4, markY = 1, markSize = 30,
         })
         cell:Show(false)
         self.cells[idx] = cell
@@ -101,6 +114,13 @@ local function buildInputControls(self, win)
         if self.idEdit ~= nil and self.idEdit.ClearFocus then self.idEdit:ClearFocus() end
         local raw = storeLib.trim(self.idEdit:GetText() or "")
         if raw == "" then return end
+        if self.mode == "marks" or raw:sub(1, 5) == "mark:" then
+            if localMarks.isAvailable() then
+                local markVal = localMarks.resolveInput(raw)
+                if markVal ~= nil then self:selectAvatar(markVal, true) end
+            end
+            return
+        end
         if self.mode == "images" or raw:find("[%.%a]") then
             local imgVal = storeLib.normalizeImageAvatar(raw)
             if imgVal ~= nil then
@@ -125,6 +145,32 @@ end
 
 local Methods = {}
 
+local function resizeTabBtn(btn, parent, x, w)
+    W.reanchor(btn, parent, x, 33)
+    btn:SetExtent(w, 24)
+    if btn._label ~= nil then btn._label:SetExtent(w, 22) end
+end
+
+function Methods:syncTabLayout()
+    local hasMarks = localMarks.isAvailable()
+    if self._lastHasMarks == hasMarks then return end
+    self._lastHasMarks = hasMarks
+    local avail = POP_W - 60 -- x=48 to POP_W-12
+    if hasMarks then
+        local w = math.floor((avail - 8) / 3)
+        resizeTabBtn(self.tabEmotesBtn, self.window, 48, w)
+        resizeTabBtn(self.tabImagesBtn, self.window, 48 + w + 4, w)
+        resizeTabBtn(self.tabMarksBtn, self.window, 48 + (w + 4) * 2, avail - (w + 4) * 2)
+        self.tabMarksBtn:Show(true)
+    else
+        local w = math.floor((avail - 4) / 2)
+        resizeTabBtn(self.tabEmotesBtn, self.window, 48, w)
+        resizeTabBtn(self.tabImagesBtn, self.window, 48 + w + 4, avail - w - 4)
+        self.tabMarksBtn:Show(false)
+        if self.mode == "marks" then self.mode = "emotes" end
+    end
+end
+
 function Methods:syncModeTabs()
     local p = self.palette
     local base = p and p.btn or W.TONE_BTN
@@ -136,18 +182,43 @@ function Methods:syncModeTabs()
     local sh, actSh = true, true
     if p ~= nil then sh, actSh = p.btnShadow, p.activeShadow end
 
-    local isEmote = (self.mode ~= "images")
+    if self.mode == "marks" and not localMarks.isAvailable() then self.mode = "emotes" end
+    local isEmote = (self.mode == "emotes")
+    local isImage = (self.mode == "images")
+    local isMark = (self.mode == "marks")
+
     W.setBtnStyle(self.tabEmotesBtn, isEmote and act or base, hov, isEmote and actTxt or txt, isEmote and actSh or sh, borderC)
-    W.setBtnStyle(self.tabImagesBtn, (not isEmote) and act or base, hov, (not isEmote) and actTxt or txt, (not isEmote) and actSh or sh, borderC)
+    W.setBtnStyle(self.tabImagesBtn, isImage and act or base, hov, isImage and actTxt or txt, isImage and actSh or sh, borderC)
+    if self.tabMarksBtn ~= nil then
+        W.setBtnStyle(self.tabMarksBtn, isMark and act or base, hov, isMark and actTxt or txt, isMark and actSh or sh, borderC)
+    end
     self.captureBtn:Show(isEmote)
     self.imageHintLabel:Show(not isEmote)
-    self.sectionLabel:SetText(isEmote and "SEEN EMOTES" or "SAVED IMAGES")
-    self.idLabel:SetText(isEmote and "Emote ID:" or "Image file:")
+    if isImage then
+        self.imageHintLabel:SetText("Put images in .data/avatars/ & run sync_avatars.bat")
+        self.sectionLabel:SetText("SAVED IMAGES")
+        self.idLabel:SetText("Image file:")
+    elseif isMark then
+        self.imageHintLabel:SetText("From Local_Marks (draw more with 'marks draw')")
+        self.sectionLabel:SetText("LOCAL MARKS")
+        self.idLabel:SetText("Mark name:")
+    else
+        self.sectionLabel:SetText("SEEN EMOTES")
+        self.idLabel:SetText("Emote ID:")
+    end
 end
 
 function Methods:setMode(mode)
-    self.mode = (mode == "images") and "images" or "emotes"
-    if self.mode == "images" then self.capturing = false end
+    if mode == "marks" then
+        localMarks.load()
+        self:syncTabLayout()
+        self.mode = localMarks.isAvailable() and "marks" or "emotes"
+    elseif mode == "images" then
+        self.mode = "images"
+    else
+        self.mode = "emotes"
+    end
+    if self.mode ~= "emotes" then self.capturing = false end
     self.page = 1
     self:syncModeTabs()
     self:syncCaptureButton()
@@ -185,7 +256,14 @@ function Methods:syncCaptureButton()
 end
 
 function Methods:renderGrid()
-    local items = (self.mode == "images") and (self.knownImages or {}) or (self.knownEmotes or {})
+    local items
+    if self.mode == "marks" then
+        items = localMarks.isAvailable() and localMarks.getAllTags() or {}
+    elseif self.mode == "images" then
+        items = self.knownImages or {}
+    else
+        items = self.knownEmotes or {}
+    end
     local totalPages = math.max(1, math.ceil(#items / PAGE_SIZE))
     self.page = W.clamp(self.page or 1, 1, totalPages)
 
@@ -206,12 +284,12 @@ function Methods:renderGrid()
 
     if self.pageLabel ~= nil then self.pageLabel:SetText(tostring(self.page) .. "/" .. tostring(totalPages)) end
     W.setAvatarSlot(self.previewSlot, self.currentAvatar)
-    if self.previewEmpty ~= nil then self.previewEmpty:Show(self.currentAvatar == nil or self.currentAvatar == "") end
+    if self.previewEmpty ~= nil then self.previewEmpty:Show(not W.isRenderableAvatar(self.currentAvatar)) end
 end
 
 function Methods:setKnownEmotes(list)
     self.knownEmotes = type(list) == "table" and list or {}
-    if self:isVisible() and self.mode ~= "images" then self:renderGrid() end
+    if self:isVisible() and self.mode == "emotes" then self:renderGrid() end
 end
 
 function Methods:setKnownImages(list)
@@ -254,6 +332,8 @@ function Methods:receiveCapturedEmote(emoteTag)
 end
 
 function Methods:open(targetKey, displayName, currentAvatar, knownEmotes, knownImages, anchorWidget, onChanged, onRemoveImage)
+    localMarks.load()
+    self:syncTabLayout()
     self.targetKey = targetKey
     self.currentAvatar = currentAvatar
     self.knownEmotes = type(knownEmotes) == "table" and knownEmotes or self.knownEmotes or {}
@@ -262,7 +342,13 @@ function Methods:open(targetKey, displayName, currentAvatar, knownEmotes, knownI
     self.onRemoveImage = onRemoveImage
     self.capturing = false
     self.page = 1
-    self.mode = storeLib.isImageAvatar(currentAvatar) and "images" or "emotes"
+    if storeLib.isMarkAvatar(currentAvatar) and localMarks.isAvailable() then
+        self.mode = "marks"
+    elseif storeLib.isImageAvatar(currentAvatar) then
+        self.mode = "images"
+    else
+        self.mode = "emotes"
+    end
 
     if self.titleLabel ~= nil then self.titleLabel:SetText("AVATAR: " .. tostring(displayName or targetKey):upper()) end
     if self.idEdit ~= nil then self.idEdit:SetText(formatEditValue(currentAvatar)) end

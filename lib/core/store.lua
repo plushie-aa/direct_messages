@@ -88,8 +88,9 @@ local function restoreTab(self, rawTab)
             local m = rawTab.messages[i]
             if type(m) == "table" and type(m.text) == "string" and m.text ~= "" then
                 local dir = m.direction == "out" and "out" or "in"
+                local senderName = (type(m.sender) == "string" and m.sender ~= "") and m.sender or displayName
                 table.insert(msgs, {
-                    sender = dir == "out" and "You" or (m.sender or displayName),
+                    sender = dir == "out" and "You" or senderName,
                     text = m.text, direction = dir,
                     time = type(m.time) == "string" and m.time or "",
                     date = type(m.date) == "string" and m.date or nil,
@@ -99,10 +100,12 @@ local function restoreTab(self, rawTab)
     end
 
     local av = fmt.isValidAvatar(rawTab.avatar) and rawTab.avatar or nil
+    local rawUnread = math.floor(tonumber(rawTab.unread) or 0)
+    local unread = math.max(0, math.min(#msgs, rawUnread))
     self.seq = self.seq + 1
     self.tabs[key] = {
         key = key, name = displayName, messages = msgs,
-        unread = tonumber(rawTab.unread) or 0,
+        unread = unread,
         pinned = rawTab.pinned == true, muted = rawTab.muted == true,
         color = clampRgb(rawTab.color), avatar = av,
         newMarkerIndex = nil, lastSeq = self.seq, version = 1,
@@ -187,25 +190,36 @@ end
 
 function Methods:markActiveRead()
     local tab = self:getActiveTab()
-    if tab == nil then return end
-    if (tab.unread or 0) > 0 and #(tab.messages or {}) > 0 then
-        local nextMarker = math.max(1, #tab.messages - tab.unread + 1)
-        if tab.newMarkerIndex ~= nextMarker then
-            tab.newMarkerIndex = nextMarker
-            bumpVersion(tab)
+    if tab == nil then return false end
+    local changed = false
+    if (tab.unread or 0) > 0 then
+        changed = true
+        if #(tab.messages or {}) > 0 then
+            local nextMarker = math.max(1, #tab.messages - tab.unread + 1)
+            if tab.newMarkerIndex ~= nextMarker then
+                tab.newMarkerIndex = nextMarker
+                bumpVersion(tab)
+            end
         end
+        tab.unread = 0
     end
-    tab.unread = 0
+    return changed
 end
 
 function Methods:markAllRead()
+    local changed = false
     for _, key in ipairs(self.order) do
         local tab = self.tabs[key]
         if tab ~= nil then
-            if tab.newMarkerIndex ~= nil then bumpVersion(tab) end
-            tab.unread = 0; tab.newMarkerIndex = nil
+            if (tab.unread or 0) > 0 then tab.unread = 0; changed = true end
+            if tab.newMarkerIndex ~= nil then
+                tab.newMarkerIndex = nil
+                bumpVersion(tab)
+                changed = true
+            end
         end
     end
+    return changed
 end
 
 function Methods:togglePin(peerNameOrKey)
@@ -347,6 +361,34 @@ function Methods:serialize()
         end
     end
     return out
+end
+
+function store.merge(saved, liveStore, options)
+    local merged = store.new(saved, options)
+    if liveStore == nil then return merged end
+    local liveTabs = liveStore:getOrderedTabs()
+    for i = #liveTabs, 1, -1 do
+        local lt = liveTabs[i]
+        local hadTab = (merged.tabs[lt.key] ~= nil)
+        for _, m in ipairs(lt.messages or {}) do
+            merged:addMessage(lt.name, m.text, {
+                direction = m.direction, time = m.time, date = m.date,
+                isViewing = false,
+            })
+        end
+        local mt = merged.tabs[lt.key]
+        if mt ~= nil then
+            if lt.pinned then mt.pinned = true end
+            if lt.muted then mt.muted = true end
+            if lt.color ~= nil then mt.color = clampRgb(lt.color) end
+            if lt.avatar ~= nil then mt.avatar = fmt.isValidAvatar(lt.avatar) and lt.avatar or mt.avatar end
+            if not hadTab then mt.unread = lt.unread or 0 end
+        end
+    end
+    if liveStore.activeKey ~= nil and merged.tabs[liveStore.activeKey] ~= nil then
+        merged.activeKey = liveStore.activeKey
+    end
+    return merged
 end
 
 function store.new(saved, options)

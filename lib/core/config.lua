@@ -106,6 +106,21 @@ function config.normalizeKnownImages(list)
     return out
 end
 
+local function clampByte(v, fallback)
+    local n = tonumber(v)
+    if n == nil then return fallback end
+    n = math.floor(n + 0.5)
+    if n < 0 then return 0 elseif n > 255 then return 255 end
+    return n
+end
+
+local function normalizePos(pos)
+    if type(pos) ~= "table" then return nil end
+    local x, y = tonumber(pos.x), tonumber(pos.y)
+    if x == nil or y == nil then return nil end
+    return { x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
+end
+
 function config.loadSettings()
     local raw = safeRead(SETTINGS_FILE)
     local merged = {}
@@ -119,13 +134,21 @@ function config.loadSettings()
                 for ck, cv in pairs(v) do
                     if merged.colors[ck] ~= nil and type(cv) == "table" then
                         merged.colors[ck] = {
-                            r = tonumber(cv.r) or merged.colors[ck].r,
-                            g = tonumber(cv.g) or merged.colors[ck].g,
-                            b = tonumber(cv.b) or merged.colors[ck].b,
+                            r = clampByte(cv.r, merged.colors[ck].r),
+                            g = clampByte(cv.g, merged.colors[ck].g),
+                            b = clampByte(cv.b, merged.colors[ck].b),
                         }
                     end
                 end
-            elseif DEFAULT_SETTINGS[k] ~= nil or OPTIONAL_SETTING_KEYS[k] then
+            elseif DEFAULT_SETTINGS[k] ~= nil then
+                if type(v) == type(DEFAULT_SETTINGS[k]) then
+                    merged[k] = v
+                end
+            elseif k == "windowPos" or k == "launcherPos" or k == "notifyPos" then
+                merged[k] = normalizePos(v)
+            elseif k == "selfAvatar" then
+                merged[k] = storeLib.isValidAvatar(v) and v or nil
+            elseif OPTIONAL_SETTING_KEYS[k] then
                 merged[k] = v
             end
         end
@@ -207,7 +230,7 @@ function config.harvestHistoryEmotes(settings, dmStore)
     for _, tab in ipairs(dmStore:getOrderedTabs()) do
         if storeLib.isImageAvatar(tab.avatar) then
             if config.recordKnownImage(settings, tab.avatar) then changed = true end
-        elseif type(tab.avatar) == "string" and tab.avatar ~= "" then
+        elseif storeLib.isEmoteAvatar(tab.avatar) then
             if config.recordKnownEmotes(settings, tab.avatar) then changed = true end
         end
         for _, m in ipairs(tab.messages or {}) do

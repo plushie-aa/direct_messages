@@ -94,24 +94,45 @@ function controller.createUIHandlers(ctx)
 
     return {
         onOpened = function()
-            ctx.resetConfirmations(); ctx.ensureStore():markActiveRead(); ctx.saveHistory(); ctx.refreshUI()
+            ctx.resetConfirmations()
+            if ctx.ensureStore():markActiveRead() then ctx.saveHistory() end
+            ctx.refreshUI()
             local dmUI = ctx.getUI()
             if dmUI ~= nil then dmUI:scrollToBottom() end
         end,
         onClosed = ctx.resetConfirmations,
         onSettingsClosed = ctx.resetConfirmations,
-        onWindowMoved = function(x, y) local s = ctx.getSettings(); if s then s.windowPos = { x = x, y = y }; ctx.saveSettings() end end,
-        onLauncherMoved = function(x, y) local s = ctx.getSettings(); if s then s.launcherPos = { x = x, y = y }; ctx.saveSettings() end end,
+        onWindowMoved = function(x, y)
+            local s = ctx.getSettings()
+            if s and (type(s.windowPos) ~= "table" or s.windowPos.x ~= x or s.windowPos.y ~= y) then
+                s.windowPos = { x = x, y = y }; ctx.saveSettings()
+            end
+        end,
+        onLauncherMoved = function(x, y)
+            local s = ctx.getSettings()
+            if s and (type(s.launcherPos) ~= "table" or s.launcherPos.x ~= x or s.launcherPos.y ~= y) then
+                s.launcherPos = { x = x, y = y }; ctx.saveSettings()
+            end
+        end,
         onNotificationMoved = function(x, y)
             local s = ctx.getSettings()
-            if s then s.notifyPos = { x = x, y = y }; ctx.saveSettings(); ctx.applySettings(); ctx.refreshUI() end
+            if s and (type(s.notifyPos) ~= "table" or s.notifyPos.x ~= x or s.notifyPos.y ~= y) then
+                s.notifyPos = { x = x, y = y }; ctx.saveSettings(); ctx.applySettings(); ctx.refreshUI()
+            end
         end,
         onResetPositions = function()
             local s = ctx.getSettings()
             if s then s.windowPos, s.launcherPos, s.notifyPos = nil, nil, nil; ctx.saveSettings(); ctx.applySettings(); ctx.refreshUI() end
         end,
         onSelectTab = function(key)
-            ctx.resetConfirmations(); ctx.ensureStore():selectTab(key); ctx.saveHistory(); ctx.refreshUI()
+            ctx.resetConfirmations()
+            local s = ctx.ensureStore()
+            local prevKey = s.activeKey
+            local target = s:getTab(key)
+            local hadUnread = target ~= nil and (target.unread or 0) > 0
+            s:selectTab(key)
+            if prevKey ~= s.activeKey or hadUnread then ctx.saveHistory() end
+            ctx.refreshUI()
             local dmUI = ctx.getUI()
             if dmUI ~= nil then dmUI:scrollToBottom() end
         end,
@@ -131,7 +152,11 @@ function controller.createUIHandlers(ctx)
             local dmUI = ctx.getUI()
             if dmUI ~= nil then dmUI:show(); dmUI:scrollToBottom() end
         end,
-        onMarkAllRead = function() ctx.resetConfirmations(); ctx.ensureStore():markAllRead(); ctx.saveHistory(); ctx.refreshUI() end,
+        onMarkAllRead = function()
+            ctx.resetConfirmations()
+            if ctx.ensureStore():markAllRead() then ctx.saveHistory() end
+            ctx.refreshUI()
+        end,
         onCloseReadTabs = function()
             ctx.resetConfirmations()
             if ctx.ensureStore():closeReadTabs() > 0 then
@@ -154,7 +179,10 @@ function controller.createUIHandlers(ctx)
             local settings = ctx.getSettings()
             if settings == nil then return end
             ctx.resetConfirmations(); settings[k] = not settings[k]; ctx.saveSettings()
-            if k == "saveHistory" and settings.saveHistory then ctx.saveHistory() end
+            if k == "saveHistory" and settings.saveHistory then
+                ctx.ensureStore()
+                ctx.saveHistory()
+            end
             ctx.applySettings(); ctx.refreshUI()
         end,
         onCycleCombatMode = function()
@@ -216,7 +244,7 @@ function controller.createUIHandlers(ctx)
         onPersonColorCommitted = function() ctx.saveHistory() end,
         onSetPersonAvatar = function(key, val)
             if storeLib.isImageAvatar(val) then ctx.learnImage(val)
-            elseif type(val) == "string" and val ~= "" then ctx.learnEmotes(val) end
+            elseif storeLib.isEmoteAvatar(val) then ctx.learnEmotes(val) end
             if ctx.ensureStore():setTabAvatar(key, val) then ctx.saveHistory(); ctx.refreshUI() end
         end,
         onOpenSelfAvatar = function()
@@ -239,6 +267,8 @@ function controller.createUIHandlers(ctx)
                 ctx.learnImage(val); settings.selfAvatar = val
             elseif storeLib.isEmoteAvatar(val) then
                 ctx.learnEmotes(val); settings.selfAvatar = val
+            elseif storeLib.isMarkAvatar(val) then
+                settings.selfAvatar = val
             else
                 settings.selfAvatar = nil
             end

@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.0] - 2026-12-3
+
+### Feature
+- Optional integration with Woof/Mazrim's local mark addon for avatars :3
+
 ## [0.3.1] - 2026-12-1
 
 ## Fixes

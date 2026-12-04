@@ -1,6 +1,7 @@
 -- Chat history pane: header, Discord-style message rows, avatars, emotes, scrollbar, and footer.
 
 local api = require("api")
+local localMarks = require("direct_messages/lib/core/local_marks")
 local themes = require("direct_messages/lib/core/themes")
 local scrollbarLib = require("direct_messages/lib/ui/scrollbar")
 local W = require("direct_messages/lib/ui/widgets")
@@ -428,6 +429,12 @@ function Methods:scrubScrollFromMouse()
 end
 
 function Methods:setContent(activeTab, displayLines, selfAvatar, rc)
+    local markRev = localMarks.getRevision()
+    if self._lastMarkRev ~= markRev then
+        self._lastMarkRev = markRev
+        self.renderVer = (self.renderVer or 0) + 1
+        self._lastHdrKey = nil
+    end
     local nextColors = rc or self.lastColors or {}
     if nextColors ~= self.lastColors then
         self.lastColors = nextColors
@@ -472,7 +479,7 @@ function Methods:setContent(activeTab, displayLines, selfAvatar, rc)
             self.renderVer = (self.renderVer or 0) + 1
             self._lastHdrKey = nil
         end
-        local hasChatAv = (type(activeTab.avatar) == "string" and activeTab.avatar ~= "")
+        local hasChatAv = W.isRenderableAvatar(activeTab.avatar)
         local nextAv = hasChatAv and activeTab.avatar or nil
         if self.activeTabAvatar ~= nextAv then
             self.activeTabAvatar = nextAv

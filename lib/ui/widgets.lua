@@ -1,6 +1,7 @@
 -- Shared flat UI primitives, theming helpers, and popup utilities.
 
 local api = require("api")
+local localMarks = require("direct_messages/lib/core/local_marks")
 
 local W = {}
 
@@ -479,6 +480,30 @@ function W.setEmoteLines(widget, lines, cacheKey, lastKey)
     return cacheKey, true
 end
 
+function W.isRenderableAvatar(val)
+    if type(val) ~= "string" or val == "" then return false end
+    if val:sub(1, 5) == "mark:" then
+        return localMarks.getDef(val) ~= nil
+    end
+    return true
+end
+
+local function ensureMarkBox(slot)
+    if slot.markBox ~= nil then return slot.markBox end
+    local box = api.Interface:CreateWidget("emptywidget", (slot.id or "dmAv") .. "_mark", slot.parent)
+    box:SetExtent(slot.markSize or 20, slot.markSize or 20)
+    box:AddAnchor("TOPLEFT", slot.parent, slot.markX or 0, slot.markY or 0)
+    W.setMouseEnabled(box, false)
+    box:Show(false)
+    slot.markBox = box
+    slot._mx, slot._my = slot.markX or 0, slot.markY or 0
+    slot.markParts = {}
+    slot.markInks = {}
+    slot.markNParts = 0
+    slot.markKey = nil
+    return box
+end
+
 function W.createAvatarSlot(parent, id, opts)
     local o = opts or {}
     local emote = W.createEmoteWidget(
@@ -501,7 +526,10 @@ function W.createAvatarSlot(parent, id, opts)
     imgBox:Show(false)
 
     return {
+        parent = parent, id = id,
         emote = emote, imgBox = imgBox, imgDrawable = imgDrawable,
+        markBox = nil, markX = o.markX or o.imgX or 0, markY = o.markY or o.imgY or 0,
+        markSize = o.markSize or imgSize, markRev = 0,
         lastValue = nil, lastEmote = nil, lastImage = nil,
     }
 end
@@ -516,6 +544,11 @@ function W.reanchorAvatarSlot(slot, parent, emoteX, emoteY, imgX, imgY)
         slot._ix, slot._iy = imgX, imgY
         W.reanchor(slot.imgBox, parent, imgX, imgY)
     end
+    slot.markX, slot.markY = imgX, imgY
+    if slot.markBox ~= nil and (slot._mx ~= imgX or slot._my ~= imgY) then
+        slot._mx, slot._my = imgX, imgY
+        W.reanchor(slot.markBox, parent, imgX, imgY)
+    end
 end
 
 function W.resizeAvatarSlot(slot, avBox, avFontSize, imgSize, resetEmote)
@@ -528,8 +561,18 @@ function W.resizeAvatarSlot(slot, avBox, avFontSize, imgSize, resetEmote)
             slot.lastValue = nil
         end
     end
-    if slot.imgBox ~= nil and imgSize then
-        slot.imgBox:SetExtent(imgSize, imgSize)
+    if imgSize then
+        if slot.imgBox ~= nil then slot.imgBox:SetExtent(imgSize, imgSize) end
+        if slot.markSize ~= imgSize then
+            slot.markSize = imgSize
+            if slot.markBox ~= nil then
+                slot.markBox:SetExtent(imgSize, imgSize)
+                slot.markKey = nil
+                if type(slot.lastValue) == "string" and slot.lastValue:sub(1, 5) == "mark:" then
+                    slot.lastValue = nil
+                end
+            end
+        end
     end
 end
 
@@ -539,19 +582,44 @@ function W.setAvatarSlot(slot, value)
         if slot.lastValue == nil then return end
         if slot.emote ~= nil then slot.emote:Show(false) end
         if slot.imgBox ~= nil then slot.imgBox:Show(false) end
+        if slot.markBox ~= nil then slot.markBox:Show(false) end
         slot.lastValue = nil
         return
     end
-    if slot.lastValue == value then return end
+    if slot.lastValue == value and (value:sub(1, 5) ~= "mark:" or slot.markRev == localMarks.getRevision()) then
+        return
+    end
     if value:match("^|g%d+;$") then
         if slot.imgBox ~= nil then slot.imgBox:Show(false) end
+        if slot.markBox ~= nil then slot.markBox:Show(false) end
         slot.lastEmote = W.setEmoteTag(slot.emote, value, slot.lastEmote)
         slot.lastValue = value
+        return
+    end
+    if value:sub(1, 5) == "mark:" then
+        if slot.emote ~= nil then slot.emote:Show(false) end
+        if slot.imgBox ~= nil then slot.imgBox:Show(false) end
+        local def = localMarks.getDef(value)
+        if def == nil then
+            if slot.markBox ~= nil then slot.markBox:Show(false) end
+            slot.lastValue = nil
+            return
+        end
+        ensureMarkBox(slot)
+        if localMarks.paint(slot, def) then
+            slot.markBox:Show(true)
+            slot.markRev = localMarks.getRevision()
+            slot.lastValue = value
+        else
+            slot.markBox:Show(false)
+            slot.lastValue = nil
+        end
         return
     end
     local filename = value:match("^img:(.+)$")
     if filename ~= nil and not filename:find("[/\\]") and not filename:find("%.%.", 1, true) and slot.imgDrawable ~= nil then
         if slot.emote ~= nil then slot.emote:Show(false) end
+        if slot.markBox ~= nil then slot.markBox:Show(false) end
         if slot.lastImage ~= filename then
             local meta = W.avatarMeta and W.avatarMeta[filename] or nil
             local useCache = (meta ~= nil and type(meta.cache) == "string" and not meta.cache:find("[/\\]") and not meta.cache:find("%.%.", 1, true))
@@ -578,6 +646,7 @@ function W.setAvatarSlot(slot, value)
     end
     if slot.emote ~= nil then slot.emote:Show(false) end
     if slot.imgBox ~= nil then slot.imgBox:Show(false) end
+    if slot.markBox ~= nil then slot.markBox:Show(false) end
     slot.lastValue = nil
 end
 

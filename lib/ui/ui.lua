@@ -331,8 +331,6 @@ function UI:hide()
     if self.colorPicker ~= nil then self.colorPicker:hide() end
     if self.settingsUI ~= nil and self.settingsUI:isVisible() then self.settingsUI:hide(); self:syncSettingsButtonTone() end
     if self.chat ~= nil then self.chat:stopDrag() end
-    local pos = W.getWidgetPos(self.window)
-    if pos ~= nil and self.handlers.onWindowMoved then self.handlers.onWindowMoved(pos.x, pos.y) end
     self.winVisible = false
     self.window:Show(false)
 end
@@ -420,7 +418,7 @@ function UI:draw(viewState)
     local rc = self.resolvedColors or {}
     self.sidebar:render(viewState.tabs or {}, rc)
 
-    local selfAv = (type(viewState.settings) == "table" and type(viewState.settings.selfAvatar) == "string" and viewState.settings.selfAvatar ~= "")
+    local selfAv = (type(viewState.settings) == "table" and W.isRenderableAvatar(viewState.settings.selfAvatar))
         and viewState.settings.selfAvatar or nil
     self.chat:setContent(viewState.activeTab, viewState.displayLines, selfAv, rc)
 
