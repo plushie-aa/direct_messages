@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.1] - 2026-12-3
+
+### Fixes
+- event listeners renamed to hopefully avoid conflicts
+
 ## [0.4.0] - 2026-12-3
 
 ### Feature
@@ -7,7 +12,7 @@
 
 ## [0.3.1] - 2026-12-1
 
-## Fixes
+### Fixes
 - made the /w line match up with the other line (genuinely gamebreaking issue update now frfr)
 
 ### Performance

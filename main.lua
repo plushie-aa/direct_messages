@@ -215,7 +215,7 @@ local uiHandlers = controller.createUIHandlers({
     refreshUI = refreshUI,
 })
 
-local function OnFriendListInfo(totalCount, startIndex, memberInfos)
+local function DM_OnFriendListInfo(totalCount, startIndex, memberInfos)
     if type(memberInfos) ~= "table" then return end
     local seen, changed = {}, false
     for _, info in ipairs(memberInfos) do
@@ -240,7 +240,7 @@ local function OnFriendListInfo(totalCount, startIndex, memberInfos)
     if changed and dmUI ~= nil and dmUI:isVisible() then refreshUI() end
 end
 
-local function OnAcquaintanceLogin(name)
+local function DM_OnAcquaintanceLogin(name)
     if type(name) ~= "string" or name == "" then return end
     local key = storeLib.normalizeKey(name)
     if onlineFriends[key] == true then return end
@@ -250,7 +250,7 @@ local function OnAcquaintanceLogin(name)
     end
 end
 
-local function OnCombatStateChanged(arg1, arg2)
+local function DM_OnCombatStateChanged(arg1, arg2)
     local nextState = nil
     if type(arg1) == "boolean" then
         nextState = arg1
@@ -337,7 +337,7 @@ local function formatArgs(...)
     return table.concat(parts, " ")
 end
 
-local function OnChatMessage(channel, unit, isHostile, speakerName, message, speakerInChatBound, specifyName, ...)
+local function DM_OnChatMessage(channel, unit, isHostile, speakerName, message, speakerInChatBound, specifyName, ...)
     if isDebugEnabled() then
         api.Log:Info(
             "[DM raw] ch=" .. tostring(channel)
@@ -410,7 +410,7 @@ local function OnChatMessage(channel, unit, isHostile, speakerName, message, spe
     if direction == "in" then notifyIncomingWhisper(tab, cleaned, isOpen, isViewingThisTab) else refreshUI() end
 end
 
-local function OnUpdate(dt)
+local function DM_OnUpdate(dt)
     if dmUI ~= nil then dmUI:onUpdate(dt) end
     tickPendingSaves(dt)
 end
@@ -421,9 +421,9 @@ local function createEventsWindow()
     if w.SetCloseOnEscape then w:SetCloseOnEscape(false) end
     w:Show(true)
     w:SetHandler("OnEvent", function(_, event, ...)
-        if event == "FRIENDLIST_INFO" then pcall(OnFriendListInfo, ...)
-        elseif event == "ACQUAINTANCE_LOGIN" then pcall(OnAcquaintanceLogin, ...)
-        elseif event == "UNIT_COMBAT_STATE_CHANGED" then pcall(OnCombatStateChanged, ...)
+        if event == "FRIENDLIST_INFO" then pcall(DM_OnFriendListInfo, ...)
+        elseif event == "ACQUAINTANCE_LOGIN" then pcall(DM_OnAcquaintanceLogin, ...)
+        elseif event == "UNIT_COMBAT_STATE_CHANGED" then pcall(DM_OnCombatStateChanged, ...)
         elseif event == "CHAT_MESSAGE" and isDebugEnabled() then
             api.Log:Info("[DM evt] " .. formatArgs(...))
         end
@@ -434,7 +434,7 @@ local function createEventsWindow()
     return w
 end
 
-local function OnLoad()
+local function DM_OnLoad()
     if dmUI ~= nil then dmUI:free(); dmUI = nil end
     if eventsWindow ~= nil then api.Interface:Free(eventsWindow); eventsWindow = nil end
 
@@ -457,11 +457,11 @@ local function OnLoad()
 
     eventsWindow = createEventsWindow()
     syncDebugChatEvent()
-    api.On("CHAT_MESSAGE", OnChatMessage)
-    api.On("UPDATE", OnUpdate)
+    api.On("CHAT_MESSAGE", DM_OnChatMessage)
+    api.On("UPDATE", DM_OnUpdate)
 end
 
-local function OnUnload()
+local function DM_OnUnload()
     api.On("CHAT_MESSAGE", function() return end)
     api.On("UPDATE", function() return end)
     if eventsWindow ~= nil then api.Interface:Free(eventsWindow); eventsWindow = nil end
@@ -476,8 +476,8 @@ local function OnUnload()
     cachedDisplayTab, cachedDisplayVersion, cachedDisplayKey, cachedDisplayLines = nil, nil, nil, nil
 end
 
-addon.OnLoad = OnLoad
-addon.OnUnload = OnUnload
+addon.OnLoad = DM_OnLoad
+addon.OnUnload = DM_OnUnload
 addon.OnSettingToggle = function() if dmUI ~= nil then dmUI:toggle() end end
 
 return addon
