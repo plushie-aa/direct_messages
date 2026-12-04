@@ -13,4 +13,4 @@ Place an image in `.data/avatars` and run `sync_avatars.bat`
 
 Requires external code use for generating the image avatars. You can edit them in manually too, but it's just easier to run `sync_avatars.bat` / `lib/sync_avatars.ps1`. It runs entirely offline and just generates thumbnails from the images in .data/avatars and updates the index for them.
 
-Also optimally integrates with Woof/Mazrim's local marks, if you have those installed.
+Also optionally integrates with Woof/Mazrim's local marks, if you have those installed.
