@@ -148,6 +148,8 @@ local function buildRow(self, pane, i, onScroll)
     row.emoteVisible = false
     row.bodyVisible = true
     row.hasHeaderText = false
+    row.isTransStyle = false
+    row.lastStyleVer = 0
     row.renderedLine = nil
     row.renderedVer = 0
     row:Show(false)
@@ -249,6 +251,17 @@ local function renderBody(row, line, lineH, ctx)
         row.senderLabel:SetText(""); row.timeLabel:SetText("")
         row.hasHeaderText = false
     end
+    local isTrans = (line.isTranslation == true)
+    if row.isTransStyle ~= isTrans or row.lastStyleVer ~= ctx.styleVer then
+        local col = isTrans and ctx.mutedC or ctx.bodyC
+        W.setTextStyle(row.bodyLabel, col, ctx.bodyShadow)
+        if row.emoteWidget ~= nil then
+            W.setTextStyle(row.emoteWidget, col, ctx.bodyShadow)
+            row.lastEmoteText = nil
+        end
+        row.isTransStyle = isTrans
+        row.lastStyleVer = ctx.styleVer
+    end
     local textVal = line.text or ""
     if line.hasEmote and row.emoteWidget ~= nil then
         if row.lastEmoteX ~= ctx.contentX then
@@ -329,6 +342,7 @@ end
 function Methods:applyTheme(rc, alpha, borderAlpha)
     self.lastColors = rc
     self.renderVer = (self.renderVer or 0) + 1
+    self.styleVer = (self.styleVer or 0) + 1
     self._lastHdrKey = nil
     W.setEdgeBorderColor(self.pane._edges, W.BORDER_DARK, borderAlpha)
     W.setDrawableColor(self.pane._bg, rc.chatBg, alpha)
@@ -397,6 +411,8 @@ function Methods:applyTypography(settings, rc)
             W.setTextStyle(row.emoteWidget, rc.bodyText, shadow)
             if fontChanged or lightChanged then row.lastEmoteText = nil end
         end
+        row.isTransStyle = false
+        row.lastStyleVer = self.styleVer or 0
     end
 end
 
@@ -525,6 +541,9 @@ function Methods:renderMessages()
     ctx.unreadC = rc.unread or { 0.88, 0.25, 0.31, 1 }
     ctx.divC = rc.divider or W.BORDER_SUBTLE
     ctx.mutedC = rc.mutedChat or W.TEXT_MUTED_DARK
+    ctx.bodyC = rc.bodyText or W.TEXT_BODY_DARK
+    ctx.bodyShadow = not rc.chatIsLight
+    ctx.styleVer = self.styleVer or 0
     ctx.avBox, ctx.avImgSize, ctx.contentX = avBox, self.avatarImgSize or 28, contentX
     ctx.bodyW, ctx.timeW, ctx.baseRowH, ctx.fs = math.max(60, mRowW - contentX), self.timeColW or 60, self.msgRowH or MSG_ROW_H, fs
     ctx.timeOffsetY = math.max(1, math.floor((fs - W.clamp(fs - 2, 9, 16)) * 0.55))
@@ -640,7 +659,7 @@ function chatPane.create(win, chatX, chatW, bodyH, callbacks)
         viewportH = bodyH - HEADER_H - FOOTER_H - 4,
         groupSpacing = 4, lastColors = {}, rows = {}, displayLines = {},
         msgOffset = 0, pinnedToBottom = true,
-        renderVer = 1, senderWidthCache = {}, _ctx = {},
+        renderVer = 1, styleVer = 1, senderWidthCache = {}, _ctx = {},
     }, Methods)
 
     local pane = W.createBox(win, "dmChatPane", chatX, W.PAD, chatW, bodyH, W.rgbToUnit(themes.PRESETS.default.chatBg, themes.PRESETS.default.chatBg, 0.98))

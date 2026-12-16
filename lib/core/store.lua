@@ -94,6 +94,7 @@ local function restoreTab(self, rawTab)
                     text = m.text, direction = dir,
                     time = type(m.time) == "string" and m.time or "",
                     date = type(m.date) == "string" and m.date or nil,
+                    translation = (type(m.translation) == "string" and m.translation ~= "") and m.translation or nil,
                 })
             end
         end
@@ -291,6 +292,7 @@ function Methods:addMessage(peerName, text, options)
         sender = dir == "out" and "You" or displayName, text = msgText, direction = dir,
         time = type(opts.time) == "string" and opts.time or "",
         date = type(opts.date) == "string" and opts.date or nil,
+        translation = (type(opts.translation) == "string" and opts.translation ~= "") and opts.translation or nil,
     })
     bumpVersion(tab)
     trimMessages(tab, self.maxMessages)
@@ -304,6 +306,37 @@ function Methods:addMessage(peerName, text, options)
         tab.newMarkerIndex = nil
     end
     return tab, isNewTab
+end
+
+function Methods:attachTranslation(peerName, translatedText)
+    local key = normalizeKey(peerName)
+    local clean = trim(translatedText)
+    if key == "" or clean == "" then return false, nil end
+    local tab = self.tabs[key]
+    if tab == nil or type(tab.messages) ~= "table" or #tab.messages == 0 then
+        return false, nil
+    end
+
+    local cleanLower = clean:lower()
+    local startIdx = math.max(1, #tab.messages - 5)
+    for i = #tab.messages, startIdx, -1 do
+        local m = tab.messages[i]
+        if type(m) == "table" and m.direction == "in" and m.translation == nil then
+            local origPlain = m.text or ""
+            if string.find(origPlain, "|", 1, true) ~= nil then
+                origPlain = origPlain:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            end
+            if trim(origPlain):lower() == cleanLower then
+                return false, nil
+            end
+            m.translation = clean
+            m._wrapKey = nil
+            m._wrapRows = nil
+            bumpVersion(tab)
+            return true, tab
+        end
+    end
+    return false, nil
 end
 
 function Methods:setTabColor(peerNameOrKey, rgb)
@@ -352,7 +385,7 @@ function Methods:serialize()
         if tab ~= nil then
             local msgs = {}
             for _, m in ipairs(tab.messages) do
-                table.insert(msgs, { sender = m.sender, text = m.text, direction = m.direction, time = m.time, date = m.date })
+                table.insert(msgs, { sender = m.sender, text = m.text, direction = m.direction, time = m.time, date = m.date, translation = m.translation })
             end
             local entry = { name = tab.name, unread = tab.unread or 0, pinned = tab.pinned == true, muted = tab.muted == true, messages = msgs }
             if type(tab.color) == "table" then entry.color = { r = tab.color.r, g = tab.color.g, b = tab.color.b } end
@@ -373,6 +406,7 @@ function store.merge(saved, liveStore, options)
         for _, m in ipairs(lt.messages or {}) do
             merged:addMessage(lt.name, m.text, {
                 direction = m.direction, time = m.time, date = m.date,
+                translation = m.translation,
                 isViewing = false,
             })
         end

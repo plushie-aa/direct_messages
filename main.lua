@@ -1,4 +1,5 @@
 local api = require("api")
+local cantRead = require("direct_messages/lib/core/cant_read")
 local config = require("direct_messages/lib/core/config")
 local localMarks = require("direct_messages/lib/core/local_marks")
 local storeLib = require("direct_messages/lib/core/store")
@@ -171,18 +172,20 @@ local function refreshUI()
         local maxPx = math.max(60, bodyW - 6)
         local charsPerLine = uiLib.getCharsPerLine(settings.winWidth, settings.sidebarWidth, settings.fontSize, hasAnyAvatar)
         local measureFn = dmUI:getTextMeasureFn()
+        local showTrans = (settings.cantReadTranslate ~= false)
         local cacheKey = (settings.showTimestamps and "1" or "0")
             .. "|" .. tostring(settings.groupMinutes or 5)
             .. "|" .. tostring(settings.fontSize or 11)
             .. "|" .. tostring(maxPx)
             .. "|" .. tostring(charsPerLine)
             .. "|" .. (measureFn ~= nil and "1" or "0")
+            .. "|" .. (showTrans and "1" or "0")
         if cachedDisplayTab == activeTab and cachedDisplayVersion == activeTab.version and cachedDisplayKey == cacheKey then
             displayLines = cachedDisplayLines
         else
             displayLines = storeLib.buildDisplayLines(
                 activeTab, settings.showTimestamps, charsPerLine,
-                settings.groupMinutes, measureFn, maxPx, settings.fontSize
+                settings.groupMinutes, measureFn, maxPx, settings.fontSize, showTrans
             )
             cachedDisplayTab, cachedDisplayVersion, cachedDisplayKey, cachedDisplayLines =
                 activeTab, activeTab.version, cacheKey, displayLines
@@ -337,6 +340,19 @@ local function formatArgs(...)
     return table.concat(parts, " ")
 end
 
+local function onCantReadTranslation(sender, translated)
+    if settings == nil or settings.cantReadTranslate == false then return end
+    local s = ensureStore()
+    local attached = s:attachTranslation(sender, translated)
+    if isDebugEnabled() then
+        api.Log:Info("[DM cant_read] attached=" .. tostring(attached) .. " sender=" .. tostring(sender) .. " text=" .. tostring(translated))
+    end
+    if attached then
+        saveHistory()
+        refreshUI()
+    end
+end
+
 local function DM_OnChatMessage(channel, unit, isHostile, speakerName, message, speakerInChatBound, specifyName, ...)
     if isDebugEnabled() then
         api.Log:Info(
@@ -407,11 +423,17 @@ local function DM_OnChatMessage(channel, unit, isHostile, speakerName, message, 
     end
     saveHistory()
 
-    if direction == "in" then notifyIncomingWhisper(tab, cleaned, isOpen, isViewingThisTab) else refreshUI() end
+    if direction == "in" then
+        if settings.cantReadTranslate ~= false then cantRead.noteIncomingWhisper() end
+        notifyIncomingWhisper(tab, cleaned, isOpen, isViewingThisTab)
+    else
+        refreshUI()
+    end
 end
 
 local function DM_OnUpdate(dt)
     if dmUI ~= nil then dmUI:onUpdate(dt) end
+    if cantRead.needsPoll() then cantRead.onUpdate(dt) end
     tickPendingSaves(dt)
 end
 
@@ -447,6 +469,7 @@ local function DM_OnLoad()
     settings = config.loadSettings()
     W.setAvatarMeta(config.getAvatarMeta())
     localMarks.load()
+    cantRead.init(onCantReadTranslation)
     dmUI = uiLib.create(uiHandlers, settings)
     ensureStore()
     if config.harvestHistoryEmotes(settings, dmStore) then saveSettings() end
@@ -464,6 +487,7 @@ end
 local function DM_OnUnload()
     api.On("CHAT_MESSAGE", function() return end)
     api.On("UPDATE", function() return end)
+    cantRead.unload()
     if eventsWindow ~= nil then api.Interface:Free(eventsWindow); eventsWindow = nil end
     if dmUI ~= nil then
         dmUI:free(); dmUI = nil

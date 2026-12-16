@@ -25,7 +25,7 @@ local DEFAULT_SETTINGS = {
     notifyAnchor = "topright", combatMode = "off", theme = "default",
     opacity = 95, fontSize = 11, groupSpacing = 4, groupMinutes = 5,
     winWidth = 510, winHeight = 320, sidebarWidth = 148, maxMessages = 100, maxTabs = 50,
-    debugMode = false,
+    cantReadTranslate = true, debugMode = false,
 }
 
 local OPTIONAL_SETTING_KEYS = {

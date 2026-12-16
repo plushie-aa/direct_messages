@@ -33,9 +33,12 @@ end
 local function updateTogglesAndModes(self, settings)
     local hov = (self.palette and self.palette.btnHover) or W.TONE_HOVER
     for _, row in ipairs(T.TOGGLE_ROWS) do
-        local on = row.defaultTrue and (settings[row.key] ~= false) or (settings[row.key] == true)
-        W.setBtnText(self[row.field], row.prefix .. (on and "ON" or "OFF"))
-        W.setBtnStyle(self[row.field], on and T.TONE_ON or T.TONE_OFF, hov, W.TEXT_WHITE, true)
+        local btn = self[row.field]
+        if btn ~= nil then
+            local on = row.defaultTrue and (settings[row.key] ~= false) or (settings[row.key] == true)
+            W.setBtnText(btn, row.prefix .. (on and "ON" or "OFF"))
+            W.setBtnStyle(btn, on and T.TONE_ON or T.TONE_OFF, hov, W.TEXT_WHITE, true)
+        end
     end
 
     local nw = settings.notifyWhen or "closed"

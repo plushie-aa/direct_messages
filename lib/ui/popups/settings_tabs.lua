@@ -1,5 +1,6 @@
 -- Settings metadata tables and per-tab widget builders.
 
+local cantRead = require("direct_messages/lib/core/cant_read")
 local themes = require("direct_messages/lib/core/themes")
 local W = require("direct_messages/lib/ui/widgets")
 
@@ -70,6 +71,7 @@ M.TOGGLE_ROWS = {
     { field = "notifyBtn",        key = "notifyOnWhisper",   prefix = "Notification: " },
     { field = "notifyPreviewBtn", key = "notifyShowPreview", prefix = "Show Text: ", defaultTrue = true },
     { field = "debugBtn",         key = "debugMode",         prefix = "Debug: " },
+    { field = "translateBtn",     key = "cantReadTranslate", prefix = "Translate: ", defaultTrue = true },
 }
 
 local function toggleBtn(self, parent, id, text, x, y, settingKey, tip)
@@ -113,6 +115,9 @@ function M.buildGeneralTab(self, gen)
         if self.handlers.onClearAllTabs then self.handlers.onClearAllTabs() end
     end, 10, W.TONE_CLOSE_HOV, "Click twice to permanently close and wipe all conversation tabs.")
     self.debugBtn = toggleBtn(self, gen, "dmSetDebug", "Debug: OFF", SPAD, 291, "debugMode", "Log raw chat events to your chat window for troubleshooting (can also type 'dmdebug' in chat).")
+    if cantRead.isAvailable() then
+        self.translateBtn = toggleBtn(self, gen, "dmSetTranslate", "Translate: ON", COL2_X, 291, "cantReadTranslate", "Show incoming whisper translations from the Can't Read addon below the original message.")
+    end
 end
 
 function M.buildNotifyTab(self, pane)

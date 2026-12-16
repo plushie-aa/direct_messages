@@ -135,12 +135,17 @@ function fmt.matchesQuery(tab, query, normalizedQuery)
     if type(tab.messages) == "table" then
         for i = #tab.messages, 1, -1 do
             local m = tab.messages[i]
-            if type(m) == "table" and type(m.text) == "string" then
-                local plain = m.text
-                if string.find(plain, "|", 1, true) ~= nil then
-                    plain = plain:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            if type(m) == "table" then
+                if type(m.text) == "string" then
+                    local plain = m.text
+                    if string.find(plain, "|", 1, true) ~= nil then
+                        plain = plain:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                    end
+                    if string.find(plain:lower(), q, 1, true) ~= nil then return true end
                 end
-                if string.find(plain:lower(), q, 1, true) ~= nil then return true end
+                if type(m.translation) == "string" and m.translation ~= "" then
+                    if string.find(m.translation:lower(), q, 1, true) ~= nil then return true end
+                end
             end
         end
     end
@@ -259,7 +264,7 @@ local function isWithinGroupWindow(startMin, startDate, curMin, curDate, windowM
 end
 
 -- Builds Discord-style visual rows (date, new, header, body) with per-message wrap caching.
-function fmt.buildDisplayLines(tab, showTimestamps, maxChars, groupMinutes, measureFn, maxPx, fontSize)
+function fmt.buildDisplayLines(tab, showTimestamps, maxChars, groupMinutes, measureFn, maxPx, fontSize, showTranslations)
     local rows = {}
     if tab == nil or type(tab.messages) ~= "table" then return rows end
 
@@ -267,9 +272,11 @@ function fmt.buildDisplayLines(tab, showTimestamps, maxChars, groupMinutes, meas
     if windowMins == nil or windowMins < 0 then windowMins = DEFAULT_GROUP_MINUTES end
     local limit = math.max(10, tonumber(maxChars) or 45)
     local usePx = (type(measureFn) == "function" and type(maxPx) == "number" and maxPx > 0)
+    local showTrans = (showTranslations ~= false)
+    local transTag = showTrans and ":t1" or ":t0"
     local wrapKey = usePx
-        and ("px:" .. tostring(maxPx) .. ":" .. tostring(fontSize or 0) .. ":" .. tostring(limit))
-        or ("ch:" .. tostring(limit))
+        and ("px:" .. tostring(maxPx) .. ":" .. tostring(fontSize or 0) .. ":" .. tostring(limit) .. transTag)
+        or ("ch:" .. tostring(limit) .. transTag)
 
     local prevDir, prevDate, gStartMin, gStartDate, gStartTime = nil, nil, nil, nil, nil
     local newMarkerIdx = tonumber(tab.newMarkerIndex)
@@ -316,6 +323,14 @@ function fmt.buildDisplayLines(tab, showTimestamps, maxChars, groupMinutes, meas
             for i, line in ipairs(wrapped) do
                 local hasEmote = (string.find(line, "|g", 1, true) ~= nil) and (string.find(line, "|g%d+;") ~= nil)
                 cached[i] = { kind = "body", text = line, direction = dir, hasEmote = hasEmote }
+            end
+            if showTrans and type(msg.translation) == "string" and msg.translation ~= "" then
+                local transWrapped = fmt.wrapText("-> " .. msg.translation, limit, measureFn, maxPx)
+                local base = #cached
+                for i, tLine in ipairs(transWrapped) do
+                    local hasEmote = (string.find(tLine, "|g", 1, true) ~= nil) and (string.find(tLine, "|g%d+;") ~= nil)
+                    cached[base + i] = { kind = "body", text = tLine, direction = dir, hasEmote = hasEmote, isTranslation = true }
+                end
             end
             msg._wrapKey = wrapKey
             msg._wrapRows = cached
