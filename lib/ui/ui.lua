@@ -477,7 +477,7 @@ function ui.create(handlers, settings)
     self.launcher = launcherLib.create(
         type(settings) == "table" and settings.launcherPos or nil,
         type(settings) == "table" and settings.showLauncher ~= false,
-        { onToggle = function() self:toggle() end, onMoved = self.handlers.onLauncherMoved }
+        { onToggle = function() self:toggle() end, onMarkAllRead = handlers.onMarkAllRead, onMoved = self.handlers.onLauncherMoved }
     )
     self.avatarPicker = nil
     self.colorPicker = nil

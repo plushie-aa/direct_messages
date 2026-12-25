@@ -63,7 +63,18 @@ function launcher.create(position, visible, callbacks)
     btn._accent = W.createRect(btn, 1, 1, 3, 22, { 0.90, 0.58, 0.98, 1 })
     btn._label = W.createLabel(btn, "dmLauncherTxt", "DMs", 4, 3, 72, 18, 11, W.TEXT_TAB_DARK, ALIGN.CENTER)
     btn._hasUnread = false
-    btn:SetHandler("OnClick", function() if self.cb.onToggle then self.cb.onToggle() end end)
+    btn:RegisterForClicks("RightButton")
+    btn:SetHandler("OnClick", function(_, mouseBtn)
+        if mouseBtn == "RightButton" then
+            if self.cb.onMarkAllRead then
+                self.cb.onnarkAllRead()
+            end
+        else
+            if self.cb.onToggle then
+                self.cb.onToggle()
+            end
+        end
+    end)
     W.makeWindowDraggable(win, btn, function(x, y) if self.cb.onMoved then self.cb.onMoved(x, y) end end)
     self.btn = btn
     return self
