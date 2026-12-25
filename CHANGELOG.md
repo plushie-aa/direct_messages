@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.0] - 20216-13-25
+- right click the DMs launcher to mark all as read
+- potential optional integration with cant read (i could not test this because the addon currently does not work for me. alas)
+
 ## [0.4.1] - 2026-12-3
 
 ### Fixes
