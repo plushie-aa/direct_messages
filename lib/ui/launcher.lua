@@ -67,7 +67,7 @@ function launcher.create(position, visible, callbacks)
     btn:SetHandler("OnClick", function(_, mouseBtn)
         if mouseBtn == "RightButton" then
             if self.cb.onMarkAllRead then
-                self.cb.onnarkAllRead()
+                self.cb.onMarkAllRead()
             end
         else
             if self.cb.onToggle then

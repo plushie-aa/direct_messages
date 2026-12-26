@@ -13,7 +13,7 @@ local addon = {
     name = "direct messages",
     author = "Plushie",
     desc = "dm tabs for whispers",
-    version = "0.5.0",
+    version = "0.5.1",
 }
 
 local CHAT_WHISPER_IN = -3
